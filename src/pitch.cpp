@@ -29,7 +29,8 @@ FrameSpec make_frame_spec(usize n, f64 fs, f64 win_sec, f64 ov_sec) noexcept {
     const f64 w_f = fs * win_sec;
     const f64 o_f = fs * ov_sec;
     constexpr f64 kMaxSafeSamples = 4503599627370496.0; // 2^52
-    if (!keel::is_finite(w_f) || !keel::is_finite(o_f) || w_f >= kMaxSafeSamples || o_f >= kMaxSafeSamples) {
+    if (!keel::is_finite(w_f) || !keel::is_finite(o_f) || w_f >= kMaxSafeSamples ||
+        o_f >= kMaxSafeSamples) {
         return s;
     }
     const i64 w_i = keel::round_i64(w_f);
@@ -161,13 +162,13 @@ void lpc_levinson(const f64* x, usize len, usize p, f64* a_out, Allocator* scrat
     }
 }
 
-AudioStatus pitch_ncf(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp, MutArrayRef<f64> f0_out,
-                      Allocator* alloc) {
+Error pitch_ncf(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp,
+                MutArrayRef<f64> f0_out, Allocator* alloc) {
     if (sp.win_len < 2) {
         for (usize f = 0; f < sp.num_frames; ++f) {
             f0_out[f] = 0.0;
         }
-        return AudioStatus::kOk;
+        return Error::ok();
     }
     const i64 min_lag_i = keel::floor_i64(fs / max_f);
     const i64 ceil_max_i = keel::ceil_i64(fs / min_f);
@@ -179,12 +180,12 @@ AudioStatus pitch_ncf(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         for (usize f = 0; f < sp.num_frames; ++f) {
             f0_out[f] = 0.0;
         }
-        return AudioStatus::kOk;
+        return Error::ok();
     }
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     Array<f64> win(sp.win_len, scratch.allocator());
-    hamming_periodic(win);
+    hamming_periodic(win.as_mut_ref());
     Array<f64> frame(sp.win_len, scratch.allocator());
     Array<f64> r_buf(max_lag + 1, scratch.allocator());
     Array<f64> p_buf(max_lag + 1, scratch.allocator());
@@ -222,9 +223,13 @@ AudioStatus pitch_ncf(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
 
         f64 lag = as<f64>(best_lag);
         if (best_lag > min_lag && best_lag < max_lag) {
-            const f64 a = r_buf[best_lag - 1] / (sqrt_total * keel::sqrt(keel::max(0.0, p_buf[best_lag - 1])) + 1e-300);
+            const f64 a =
+                r_buf[best_lag - 1] /
+                (sqrt_total * keel::sqrt(keel::max(0.0, p_buf[best_lag - 1])) + 1e-300);
             const f64 b = best_val;
-            const f64 c = r_buf[best_lag + 1] / (sqrt_total * keel::sqrt(keel::max(0.0, p_buf[best_lag + 1])) + 1e-300);
+            const f64 c =
+                r_buf[best_lag + 1] /
+                (sqrt_total * keel::sqrt(keel::max(0.0, p_buf[best_lag + 1])) + 1e-300);
             const f64 denom = 2.0 * (2.0 * b - c - a);
             if (denom > 1e-12) {
                 f64 shift = -(a - c) / denom;
@@ -235,29 +240,25 @@ AudioStatus pitch_ncf(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         }
         f0_out[f] = (lag > 0.0) ? (fs / lag) : 0.0;
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
-AudioStatus pitch_cep(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp, MutArrayRef<f64> f0_out,
-                      Allocator* alloc) {
+Error pitch_cep(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp,
+                MutArrayRef<f64> f0_out, Allocator* alloc) {
     if (sp.win_len > Limits<usize>::kMax / 4) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::Overflow;
     }
     const usize nfft = next_pow2(2 * sp.win_len - 1);
     if (nfft == 0) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::Overflow;
     }
     const usize half = nfft / 2 + 1;
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     Array<f64> win(sp.win_len, scratch.allocator());
-    hamming_periodic(win);
+    hamming_periodic(win.as_mut_ref());
 
-    auto plan_res = fft::FftPlan1D::create(nfft, scratch.allocator());
-    if (!plan_res.is_ok()) {
-        return AudioStatus::kInvalidArgument;
-    }
-    const fft::FftPlan1D& plan = plan_res.value();
+    KEEL_TRY_ASSIGN(fft::FftPlan1D plan, fft::FftPlan1D::create(nfft, scratch.allocator()));
 
     Array<f64> frame(nfft, 0.0, scratch.allocator());
     Array<c64> half_spec(half, scratch.allocator());
@@ -290,13 +291,13 @@ AudioStatus pitch_cep(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
             frame[n] = 0.0;
         }
 
-        plan.exec_rfft(frame, half_spec);
+        plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref());
         for (usize k = 0; k < half; ++k) {
             const f64 mag = keel::hypot(half_spec[k].real(), half_spec[k].imag());
             const f64 lp = (mag > 0.0) ? (2.0 * keel::log(mag)) : log_floor;
             log_half[k] = c64((lp < log_floor) ? log_floor : lp, 0.0);
         }
-        plan.exec_irfft(log_half, cep);
+        plan.exec_irfft(log_half.as_ref(), cep.as_mut_ref());
 
         i64 q_best = q_lo;
         f64 c_best = -Limits<f64>::infinity();
@@ -309,21 +310,21 @@ AudioStatus pitch_cep(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         }
         f0_out[f] = fs / as<f64>(q_best + 1);
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
-AudioStatus pitch_pef(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp, MutArrayRef<f64> f0_out,
-                      Allocator* alloc) {
+Error pitch_pef(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp,
+                MutArrayRef<f64> f0_out, Allocator* alloc) {
     constexpr f64 kGamma = 1.5;
     constexpr i64 kK = 10;
     const f64 k_delta = keel::log(1.0058);
 
     if (sp.win_len > Limits<usize>::kMax / 8) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::Overflow;
     }
     const usize nfft = next_pow2(4 * sp.win_len);
     if (nfft == 0) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::Overflow;
     }
     const usize half = nfft / 2;
     const usize pbins = half + 1;
@@ -339,18 +340,14 @@ AudioStatus pitch_pef(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         for (usize f = 0; f < sp.num_frames; ++f) {
             f0_out[f] = mid;
         }
-        return AudioStatus::kOk;
+        return Error::ok();
     }
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     Array<f64> win(sp.win_len, scratch.allocator());
-    hamming_periodic(win);
+    hamming_periodic(win.as_mut_ref());
 
-    auto plan_res = fft::FftPlan1D::create(nfft, scratch.allocator());
-    if (!plan_res.is_ok()) {
-        return AudioStatus::kInvalidArgument;
-    }
-    const fft::FftPlan1D& plan = plan_res.value();
+    KEEL_TRY_ASSIGN(fft::FftPlan1D plan, fft::FftPlan1D::create(nfft, scratch.allocator()));
 
     Array<f64> r_tap(taps, scratch.allocator());
     Array<f64> g_tap(taps, scratch.allocator());
@@ -396,7 +393,7 @@ AudioStatus pitch_pef(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         for (usize i = sp.win_len; i < nfft; ++i) {
             frame[i] = 0.0;
         }
-        plan.exec_rfft(frame, half_spec);
+        plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref());
         for (usize k = 0; k < pbins; ++k) {
             const f64 re = half_spec[k].real();
             const f64 im = half_spec[k].imag();
@@ -436,20 +433,20 @@ AudioStatus pitch_pef(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         if (best_f0 > max_f) best_f0 = max_f;
         f0_out[f] = best_f0;
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
-AudioStatus pitch_lhs(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp, MutArrayRef<f64> f0_out,
-                      Allocator* alloc) {
+Error pitch_lhs(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp,
+                MutArrayRef<f64> f0_out, Allocator* alloc) {
     constexpr i64 kH = 5;
     constexpr f64 kMaxSafeFs = 4503599627370496.0; // 2^52
     if (fs >= kMaxSafeFs || max_f > fs / as<f64>(kH) + 1.0) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     const i64 nfft_i = keel::round_i64(fs);
     const i64 floor_max_f = keel::floor_i64(max_f);
     if (nfft_i <= 0 || floor_max_f <= 0 || floor_max_f > nfft_i / kH) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     const i64 k_max_bin = kH * floor_max_f;
 
@@ -463,7 +460,7 @@ AudioStatus pitch_lhs(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         j_hi_raw = j_max_cov;
     }
     if (j_hi_raw < j_lo_raw) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     const usize j_lo = as<usize>(j_lo_raw);
     const usize j_hi = as<usize>(j_hi_raw);
@@ -472,13 +469,9 @@ AudioStatus pitch_lhs(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     Array<f64> win(sp.win_len, scratch.allocator());
-    hamming_periodic(win);
+    hamming_periodic(win.as_mut_ref());
 
-    auto plan_res = fft::FftPlan1D::create(nfft, scratch.allocator());
-    if (!plan_res.is_ok()) {
-        return AudioStatus::kInvalidArgument;
-    }
-    const fft::FftPlan1D& plan = plan_res.value();
+    KEEL_TRY_ASSIGN(fft::FftPlan1D plan, fft::FftPlan1D::create(nfft, scratch.allocator()));
 
     Array<f64> frame(nfft, 0.0, scratch.allocator());
     Array<c64> full_spec(nfft, scratch.allocator());
@@ -498,7 +491,7 @@ AudioStatus pitch_lhs(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
             frame[n] = s;
         }
 
-        plan.exec_real_to_complex(frame, full_spec);
+        plan.exec_real_to_complex(frame.as_ref(), full_spec.as_mut_ref());
         for (usize k = 0; k < k_bins; ++k) {
             const f64 m = keel::abs(full_spec[k]);
             log_mag[k] = (m > 0.0) ? keel::log(m) : mag_floor;
@@ -522,16 +515,16 @@ AudioStatus pitch_lhs(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         if (f0 > max_f) f0 = max_f;
         f0_out[f] = f0;
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
-AudioStatus pitch_srh(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp, MutArrayRef<f64> f0_out,
-                      Allocator* alloc) {
+Error pitch_srh(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& sp,
+                MutArrayRef<f64> f0_out, Allocator* alloc) {
     constexpr usize kLpcOrder = 12;
     constexpr i64 kNharm = 5;
     constexpr f64 kMaxSafeFs = 4503599627370496.0; // 2^52
     if (fs >= kMaxSafeFs) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     const i64 nfft_i = keel::round_i64(fs);
     const i64 floor_max_f = keel::floor_i64(max_f);
@@ -539,7 +532,7 @@ AudioStatus pitch_srh(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         for (usize f = 0; f < sp.num_frames; ++f) {
             f0_out[f] = 0.0;
         }
-        return AudioStatus::kOk;
+        return Error::ok();
     }
 
     const i64 lo_full = keel::ceil_i64(min_f);
@@ -548,12 +541,12 @@ AudioStatus pitch_srh(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         for (usize f = 0; f < sp.num_frames; ++f) {
             f0_out[f] = 0.0;
         }
-        return AudioStatus::kOk;
+        return Error::ok();
     }
 
     const usize nfft = as<usize>(nfft_i);
     if (mul_overflows(sp.num_frames, nfft)) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::Overflow;
     }
     ArenaTemp scratch = keel::get_scratch(alloc);
 
@@ -567,11 +560,7 @@ AudioStatus pitch_srh(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         }
     }
 
-    auto plan_res = fft::FftPlan1D::create(nfft, scratch.allocator());
-    if (!plan_res.is_ok()) {
-        return AudioStatus::kInvalidArgument;
-    }
-    const fft::FftPlan1D& plan = plan_res.value();
+    KEEL_TRY_ASSIGN(fft::FftPlan1D plan, fft::FftPlan1D::create(nfft, scratch.allocator()));
 
     Array<f64> e_spec(sp.num_frames * nfft, scratch.allocator());
     Array<f64> windowed(sp.win_len, scratch.allocator());
@@ -589,7 +578,6 @@ AudioStatus pitch_srh(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
 
         lpc_levinson(windowed.data(), sp.win_len, kLpcOrder, lpc_a, scratch.allocator());
 
-        // FIR inverse filter: residual[n] = sum_{j=0..P} lpc_a[j] * windowed[n - j]
         const usize copy_len = (sp.win_len < nfft) ? sp.win_len : nfft;
         for (usize n = 0; n < copy_len; ++n) {
             f64 acc = 0.0;
@@ -603,7 +591,7 @@ AudioStatus pitch_srh(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
             residual[n] = 0.0;
         }
 
-        plan.exec_real_to_complex(residual, full_spec);
+        plan.exec_real_to_complex(residual.as_ref(), full_spec.as_mut_ref());
         f64* e_row = e_spec.data() + f * nfft;
         for (usize k = 0; k < nfft; ++k) {
             e_row[k] = keel::abs(full_spec[k]);
@@ -662,50 +650,57 @@ AudioStatus pitch_srh(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const Frame
         if (v > max_f) v = max_f;
         f0_out[f] = v;
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace
 
-AudioStatus pitch(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> f0_out, f64 min_freq, f64 max_freq,
-                  PitchMethod method, Allocator* alloc) {
-    if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || !(min_freq > 0.0) || !(max_freq > min_freq) ||
-        !keel::is_finite(min_freq) || !keel::is_finite(max_freq)) {
-        return AudioStatus::kInvalidArgument;
+Error pitch(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> f0_out, Allocator* alloc) {
+    return pitch(x, sample_rate, PitchOptions{}, f0_out, alloc);
+}
+
+Error pitch(ArrayRef<f64> x, f64 sample_rate, const PitchOptions& opts, MutArrayRef<f64> f0_out,
+            Allocator* alloc) {
+    const f64 min_freq = opts.min_freq;
+    const f64 max_freq = opts.max_freq;
+    const PitchMethod method = opts.method;
+    if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || !(min_freq > 0.0) ||
+        !(max_freq > min_freq) || !keel::is_finite(min_freq) || !keel::is_finite(max_freq)) {
+        return ErrorCode::InvalidArgument;
     }
     const FrameSpec sp = make_frame_spec(x.size(), sample_rate, 0.052, 0.042);
     if (sp.num_frames == 0 || sp.win_len == 0) {
-        return AudioStatus::kOk;
+        return Error::ok();
     }
     if (f0_out.size() < sp.num_frames) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     switch (method) {
-        case PitchMethod::kNcf:
-            return pitch_ncf(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
-        case PitchMethod::kCep:
-            return pitch_cep(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
-        case PitchMethod::kPef:
-            return pitch_pef(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
-        case PitchMethod::kLhs:
-            return pitch_lhs(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
-        case PitchMethod::kSrh:
-            return pitch_srh(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
+    case PitchMethod::Ncf:
+        return pitch_ncf(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
+    case PitchMethod::Cep:
+        return pitch_cep(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
+    case PitchMethod::Pef:
+        return pitch_pef(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
+    case PitchMethod::Lhs:
+        return pitch_lhs(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
+    case PitchMethod::Srh:
+        return pitch_srh(x, sample_rate, min_freq, max_freq, sp, f0_out, alloc);
     }
-    return AudioStatus::kInvalidArgument;
+    return ErrorCode::InvalidArgument;
 }
 
-AudioStatus harmonic_ratio(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> hr_out, Allocator* alloc) {
+Error harmonic_ratio(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> hr_out, Allocator* alloc) {
     if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate)) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     const FrameSpec sp = make_frame_spec(x.size(), sample_rate, 0.03, 0.02);
     if (sp.num_frames == 0 || sp.win_len == 0) {
-        return AudioStatus::kOk;
+        return Error::ok();
     }
     if (hr_out.size() < sp.num_frames) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     const usize max_lag = sp.win_len - 1;
@@ -714,7 +709,7 @@ AudioStatus harmonic_ratio(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> hr
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     Array<f64> win(sp.win_len, scratch.allocator());
-    hamming_periodic(win);
+    hamming_periodic(win.as_mut_ref());
     Array<f64> frame(sp.win_len, scratch.allocator());
     Array<f64> r_buf(m_lag, scratch.allocator());
     Array<f64> p_buf(m_lag, scratch.allocator());
@@ -730,8 +725,6 @@ AudioStatus harmonic_ratio(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> hr
             hr_out[f] = kNaN;
             continue;
         }
-        // Only rescale when squaring would overflow f64 (> 1e150), preserving
-        // exact MATLAB sqrt(eps) floor semantics for normal and quiet frames.
         const bool rescale = keel::is_finite(max_x) && max_x > 1e150;
         const f64 inv_x = rescale ? (1.0 / max_x) : 1.0;
         if (rescale) {
@@ -753,8 +746,8 @@ AudioStatus harmonic_ratio(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> hr
         const f64 r0 = r_buf[0];
         const i8 prev_sign = (r0 > 0.0) ? as<i8>(1) : (r0 < 0.0 ? as<i8>(-1) : as<i8>(0));
         for (usize k = 1; k < m_lag; ++k) {
-            const i8 s = (r_buf[k] > 0.0) ? as<i8>(1)
-                                          : (r_buf[k] < 0.0 ? as<i8>(-1) : as<i8>(0));
+            const i8 s =
+                (r_buf[k] > 0.0) ? as<i8>(1) : (r_buf[k] < 0.0 ? as<i8>(-1) : as<i8>(0));
             if (s != prev_sign) {
                 low_edge = k + 1;
                 break;
@@ -791,7 +784,7 @@ AudioStatus harmonic_ratio(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> hr
         if (refined > 1.0) refined = 1.0;
         hr_out[f] = refined;
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace keel::audio

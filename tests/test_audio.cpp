@@ -96,12 +96,12 @@ void test_scales() {
     CHECK_NEAR(aud::sone_to_phon(aud::phon_to_sone(25.0, false), false), 25.0, 1e-12);
     CHECK_NEAR(aud::sone_to_phon(aud::phon_to_sone(75.0, false), false), 75.0, 1e-12);
 
-    // ISO 532-2 loudness roundtrip including p=0 and p > 120 / p > 144 (regression: uncapped linear extrap)
+    // ISO 532-2 loudness roundtrip including p=0 and p > 120 / p > 144
     const f64 phons[8] = {0.0, 1.0, 20.0, 40.0, 75.0, 110.0, 130.0, 150.0};
     f64 sones[8]{};
     f64 back[8]{};
-    CHECK(aud::phon_to_sone(phons, sones, true) == aud::AudioStatus::kOk);
-    CHECK(aud::sone_to_phon(sones, back, true) == aud::AudioStatus::kOk);
+    CHECK(aud::phon_to_sone(phons, true, sones).is_ok());
+    CHECK(aud::sone_to_phon(sones, true, back).is_ok());
     for (usize i = 0; i < 8; ++i) {
         CHECK_NEAR(back[i], phons[i], 1e-9);
     }
@@ -115,13 +115,13 @@ void test_scales() {
     // Overlapping slice aliasing safety in batch conversions
     f64 buf[6] = {100.0, 500.0, 1000.0, 2000.0, 4000.0, 0.0};
     f64 ref_mel[5]{};
-    CHECK(aud::hz_to_mel(ArrayRef<f64>(buf, 5), MutArrayRef<f64>(ref_mel, 5)) == aud::AudioStatus::kOk);
-    CHECK(aud::hz_to_mel(ArrayRef<f64>(buf, 5), MutArrayRef<f64>(buf + 1, 5)) == aud::AudioStatus::kOk);
+    CHECK(aud::hz_to_mel(ArrayRef<f64>(buf, 5), MutArrayRef<f64>(ref_mel, 5)).is_ok());
+    CHECK(aud::hz_to_mel(ArrayRef<f64>(buf, 5), MutArrayRef<f64>(buf + 1, 5)).is_ok());
     for (usize i = 0; i < 5; ++i) {
         CHECK_NEAR(buf[i + 1], ref_mel[i], 1e-14);
     }
     // Buffer too small rejected
-    CHECK(aud::hz_to_mel(ArrayRef<f64>(buf, 5), MutArrayRef<f64>(ref_mel, 4)) == aud::AudioStatus::kInvalidArgument);
+    CHECK(aud::hz_to_mel(ArrayRef<f64>(buf, 5), MutArrayRef<f64>(ref_mel, 4)).code == ErrorCode::InvalidArgument);
 }
 
 void test_descriptors() {
@@ -186,8 +186,8 @@ void test_descriptors() {
 
     const c64 c1[2] = {c64(1.0, 2.0), c64(-3.0, 4.0)};
     const c64 c2[2] = {c64(4.0, 6.0), c64(-3.0, 4.0)};
-    CHECK_NEAR(aud::spectral_flux_c64(c2, c1, 2.0), 5.0, 1e-14);
-    CHECK_NEAR(aud::spectral_flux_c64(c2, c1, kInf), 5.0, 1e-14);
+    CHECK_NEAR(aud::spectral_flux(c2, c1, 2.0), 5.0, 1e-14);
+    CHECK_NEAR(aud::spectral_flux(c2, c1, kInf), 5.0, 1e-14);
 
     // Empty and zero inputs
     const f64 zeros[5] = {0.0, 0.0, 0.0, 0.0, 0.0};
@@ -210,13 +210,13 @@ void test_features() {
     CHECK_NEAR(w[2], 1.00, 1e-14);
     CHECK_NEAR(w[3], 0.54, 1e-14);
 
-    // Mel filterbank
+    // Mel filterbank (`B x H` column-major)
     constexpr usize B = 8;
     constexpr usize NFFT = 64;
     constexpr usize H = NFFT / 2 + 1;
     f64 fb[B * H]{};
     f64 cf[B]{};
-    CHECK(aud::mel_filterbank(16000.0, B, NFFT, fb, cf) == aud::AudioStatus::kOk);
+    CHECK(aud::mel_filterbank(16000.0, B, NFFT, MutMatRef<f64>(fb, B, H), cf).is_ok());
     for (usize b = 0; b < B; ++b) {
         CHECK(cf[b] > 0.0 && cf[b] < 8000.0);
         if (b > 0) CHECK(cf[b] > cf[b - 1]);
@@ -228,36 +228,35 @@ void test_features() {
         CHECK(row_sum > 0.0);
     }
     // Overflow & invalid arg guards in mel_filterbank
-    CHECK(aud::mel_filterbank(16000.0, Limits<usize>::kMax, 64, fb, cf) == aud::AudioStatus::kInvalidArgument);
-    CHECK(aud::mel_filterbank(kNaN, B, NFFT, fb, cf) == aud::AudioStatus::kInvalidArgument);
-    CHECK(aud::mel_filterbank(16000.0, B, 0, fb, cf) == aud::AudioStatus::kInvalidArgument);
+    CHECK(aud::mel_filterbank(16000.0, Limits<usize>::kMax, 64, MutMatRef<f64>(fb, B, H), cf).code ==
+          ErrorCode::InvalidArgument);
+    CHECK(aud::mel_filterbank(kNaN, B, NFFT, MutMatRef<f64>(fb, B, H), cf).code == ErrorCode::InvalidArgument);
+    CHECK(aud::mel_filterbank(16000.0, B, 0, MutMatRef<f64>(fb, B, H), cf).code == ErrorCode::InvalidArgument);
 
     // audio_delta chunk continuity & aliasing (in-place and forward-overlapping)
     const f64 x[8] = {1.0, 2.0, 4.0, 7.0, 11.0, 16.0, 22.0, 29.0};
     f64 y_full[8]{};
-    CHECK(aud::audio_delta(x, 5, y_full) == aud::AudioStatus::kOk);
+    CHECK(aud::audio_delta(x, 5, y_full).is_ok());
 
     f64 y_part[8]{};
     f64 zf[4]{};
-    CHECK(aud::audio_delta(ArrayRef<f64>(x, 3), 5, MutArrayRef<f64>(y_part, 3), {}, zf) ==
-          aud::AudioStatus::kOk);
-    CHECK(aud::audio_delta(ArrayRef<f64>(x + 3, 5), 5, MutArrayRef<f64>(y_part + 3, 5), zf, zf) ==
-          aud::AudioStatus::kOk);
+    CHECK(aud::audio_delta(ArrayRef<f64>(x, 3), 5, ArrayRef<f64>{}, MutArrayRef<f64>(y_part, 3), zf).is_ok());
+    CHECK(aud::audio_delta(ArrayRef<f64>(x + 3, 5), 5, ArrayRef<f64>(zf, 4), MutArrayRef<f64>(y_part + 3, 5), zf)
+              .is_ok());
     for (usize i = 0; i < 8; ++i) {
         CHECK_NEAR(y_part[i], y_full[i], 1e-14);
     }
 
     // In-place & forward-overlapping aliasing
     f64 alias_buf[9] = {1.0, 2.0, 4.0, 7.0, 11.0, 16.0, 22.0, 29.0, 0.0};
-    CHECK(aud::audio_delta(ArrayRef<f64>(alias_buf, 8), 5, MutArrayRef<f64>(alias_buf + 1, 8)) ==
-          aud::AudioStatus::kOk);
+    CHECK(aud::audio_delta(ArrayRef<f64>(alias_buf, 8), 5, MutArrayRef<f64>(alias_buf + 1, 8)).is_ok());
     for (usize i = 0; i < 8; ++i) {
         CHECK_NEAR(alias_buf[i + 1], y_full[i], 1e-14);
     }
 
     // Invalid window length rejected
-    CHECK(aud::audio_delta(x, 4, y_full) == aud::AudioStatus::kInvalidArgument);
-    CHECK(aud::audio_delta(x, 1, y_full) == aud::AudioStatus::kInvalidArgument);
+    CHECK(aud::audio_delta(x, 4, y_full).code == ErrorCode::InvalidArgument);
+    CHECK(aud::audio_delta(x, 1, y_full).code == ErrorCode::InvalidArgument);
 }
 
 void test_cepstral_mfcc_gtcc() {
@@ -269,35 +268,35 @@ void test_cepstral_mfcc_gtcc() {
         CHECK(edges[i] > edges[i - 1]);
     }
 
-    // Slaney filterbank + NaN edge robustness
+    // Slaney filterbank (`40 x H` column-major) + NaN edge robustness
     constexpr usize NFFT = 480;
     constexpr usize H = NFFT / 2 + 1;
-    Array<f64> fb(H * 40);
-    CHECK(aud::slaney_mel_filterbank(16000.0, NFFT, edges, fb) == aud::AudioStatus::kOk);
+    Array<f64> fb(40 * H);
+    CHECK(aud::slaney_mel_filterbank(16000.0, NFFT, edges, MutMatRef<f64>(fb.as_mut_ref(), 40, H)).is_ok());
     for (usize b = 0; b < 40; ++b) {
         f64 sum = 0.0;
         for (usize j = 0; j < H; ++j) {
-            CHECK(fb[j + b * H] >= 0.0);
-            sum += fb[j + b * H];
+            CHECK(fb[b + j * 40] >= 0.0);
+            sum += fb[b + j * 40];
         }
         CHECK(sum > 0.0);
     }
     const f64 nan_edges[3] = {100.0, kNaN, 300.0};
     Array<f64> fb1(H);
-    CHECK(aud::slaney_mel_filterbank(16000.0, NFFT, nan_edges, fb1) == aud::AudioStatus::kOk);
+    CHECK(aud::slaney_mel_filterbank(16000.0, NFFT, nan_edges, MutMatRef<f64>(fb1.as_mut_ref(), 1, H)).is_ok());
     for (usize j = 0; j < H; ++j) {
         CHECK_NEAR(fb1[j], 0.0, 1e-15);
     }
 
-    // Gammatone filterbank + high-bandwidth / invalid-cf guards
+    // Gammatone filterbank (`4 x H` column-major) + high-bandwidth / invalid-cf guards
     const f64 fc[4] = {200.0, 600.0, 1500.0, 3500.0};
     Array<f64> gb(4 * H);
-    CHECK(aud::gammatone_filterbank(16000.0, fc, NFFT, gb, true) == aud::AudioStatus::kOk);
+    CHECK(aud::gammatone_filterbank(16000.0, fc, NFFT, true, MutMatRef<f64>(gb.as_mut_ref(), 4, H)).is_ok());
     for (usize b = 0; b < 4; ++b) {
         f64 max_v = 0.0;
         usize max_k = 0;
         for (usize k = 0; k < H; ++k) {
-            const f64 v = gb[b * H + k];
+            const f64 v = gb[b + k * 4];
             CHECK(keel::is_finite(v) && v >= 0.0);
             if (v > max_v) {
                 max_v = v;
@@ -310,50 +309,59 @@ void test_cepstral_mfcc_gtcc() {
     // Extreme b_rad * t (regression: no exp(+inf) overflow)
     const f64 fc_hi[1] = {5000.0};
     Array<f64> gb_hi(H);
-    CHECK(aud::gammatone_filterbank(100.0, fc_hi, NFFT, gb_hi, true) == aud::AudioStatus::kOk);
+    CHECK(aud::gammatone_filterbank(100.0, fc_hi, NFFT, true, MutMatRef<f64>(gb_hi.as_mut_ref(), 1, H)).is_ok());
     for (usize k = 0; k < H; ++k) {
         CHECK(keel::is_finite(gb_hi[k]) && gb_hi[k] >= 0.0);
     }
     const f64 fc_bad[1] = {-10.0};
-    CHECK(aud::gammatone_filterbank(16000.0, fc_bad, NFFT, gb_hi, true) == aud::AudioStatus::kInvalidArgument);
+    CHECK(aud::gammatone_filterbank(16000.0, fc_bad, NFFT, true, MutMatRef<f64>(gb_hi.as_mut_ref(), 1, H)).code ==
+          ErrorCode::InvalidArgument);
     const f64 fc_nan[1] = {kNaN};
-    CHECK(aud::gammatone_filterbank(16000.0, fc_nan, NFFT, gb_hi, true) == aud::AudioStatus::kInvalidArgument);
+    CHECK(aud::gammatone_filterbank(16000.0, fc_nan, NFFT, true, MutMatRef<f64>(gb_hi.as_mut_ref(), 1, H)).code ==
+          ErrorCode::InvalidArgument);
 
     // Cepstral coefficients (f64 and f32, including f32 zero-entry floor regression)
     const f64 spec[8] = {1.0, 2.0, 4.0, 8.0, 8.0, 4.0, 2.0, 1.0};
     f64 c_log[6]{};
     f64 c_cbrt[6]{};
     f64 c_none[6]{};
-    CHECK(aud::cepstral_coefficients(spec, 4, 2, 3, c_log, aud::CepstralRectification::kLog) ==
-          aud::AudioStatus::kOk);
-    CHECK(aud::cepstral_coefficients(spec, 4, 2, 3, c_cbrt, aud::CepstralRectification::kCubicRoot) ==
-          aud::AudioStatus::kOk);
-    CHECK(aud::cepstral_coefficients(spec, 4, 2, 3, c_none, aud::CepstralRectification::kNone) ==
-          aud::AudioStatus::kOk);
+    CHECK(aud::cepstral_coefficients(MatRef<f64>(spec, 4, 2), 3, aud::CepstralRectification::Log,
+                                     MutMatRef<f64>(c_log, 2, 3))
+              .is_ok());
+    CHECK(aud::cepstral_coefficients(MatRef<f64>(spec, 4, 2), 3, aud::CepstralRectification::CubicRoot,
+                                     MutMatRef<f64>(c_cbrt, 2, 3))
+              .is_ok());
+    CHECK(aud::cepstral_coefficients(MatRef<f64>(spec, 4, 2), 3, aud::CepstralRectification::None,
+                                     MutMatRef<f64>(c_none, 2, 3))
+              .is_ok());
     CHECK(keel::is_finite(c_log[0]) && keel::is_finite(c_cbrt[0]) && keel::is_finite(c_none[0]));
     // Negative rejected for log/cubic-root, allowed for none
     const f64 neg_spec[4] = {1.0, -1.0, 2.0, 3.0};
     f64 c_bad[2]{};
-    CHECK(aud::cepstral_coefficients(neg_spec, 4, 1, 2, c_bad, aud::CepstralRectification::kLog) ==
-          aud::AudioStatus::kInvalidArgument);
-    CHECK(aud::cepstral_coefficients(neg_spec, 4, 1, 2, c_bad, aud::CepstralRectification::kNone) ==
-          aud::AudioStatus::kOk);
-    // Overflow guard on num_bands * num_frames
-    CHECK(aud::cepstral_coefficients(spec, Limits<usize>::kMax / 2, 4, 2, c_bad, aud::CepstralRectification::kLog) ==
-          aud::AudioStatus::kInvalidArgument);
+    CHECK(aud::cepstral_coefficients(MatRef<f64>(neg_spec, 4, 1), 2, aud::CepstralRectification::Log,
+                                     MutMatRef<f64>(c_bad, 1, 2))
+              .code == ErrorCode::InvalidArgument);
+    CHECK(aud::cepstral_coefficients(MatRef<f64>(neg_spec, 4, 1), 2, aud::CepstralRectification::None,
+                                     MutMatRef<f64>(c_bad, 1, 2))
+              .is_ok());
+    // Overflow guard on num_bands * num_frames via MatRef
+    CHECK(aud::cepstral_coefficients(MatRef<f64>(spec, Limits<usize>::kMax / 2, 4), 2,
+                                     aud::CepstralRectification::Log, MutMatRef<f64>(c_bad, 1, 2))
+              .code == ErrorCode::InvalidArgument);
 
     const f32 spec_f[8] = {1.0f, 2.0f, 4.0f, 8.0f, 8.0f, 4.0f, 2.0f, 1.0f};
     f32 cf_out[6]{};
-    CHECK(aud::cepstral_coefficients_f32(spec_f, 4, 2, 3, cf_out, aud::CepstralRectification::kLog) ==
-          aud::AudioStatus::kOk);
+    CHECK(aud::cepstral_coefficients(MatRef<f32>(spec_f, 4, 2), 3, aud::CepstralRectification::Log,
+                                     MutMatRef<f32>(cf_out, 2, 3))
+              .is_ok());
     for (usize i = 0; i < 6; ++i) {
         CHECK_NEAR(keel::as<f64>(cf_out[i]), c_log[i], 1e-5);
     }
-    // f32 zero entry uses f32 min-positive floor (~ -37.92978), matching MATLAB single()
     const f32 spec_f0[4] = {0.0f, 1.0f, 2.0f, 3.0f};
     f32 cf0_out[3]{};
-    CHECK(aud::cepstral_coefficients_f32(spec_f0, 4, 1, 3, cf0_out, aud::CepstralRectification::kLog) ==
-          aud::AudioStatus::kOk);
+    CHECK(aud::cepstral_coefficients(MatRef<f32>(spec_f0, 4, 1), 3, aud::CepstralRectification::Log,
+                                     MutMatRef<f32>(cf0_out, 1, 3))
+              .is_ok());
     CHECK_NEAR(keel::as<f64>(cf0_out[0]), -18.5758152008057, 1e-4);
 
     // MFCC and GTCC on a 0.25s 16kHz synthetic tone
@@ -367,31 +375,42 @@ void test_cepstral_mfcc_gtcc() {
     const usize n_frames = aud::audio_frame_count(kN, kFs, 0.03, 0.02);
     CHECK(n_frames > 10);
     constexpr usize kNC = 13;
-    Array<f64> mfcc_c(n_frames * (kNC + 1));
-    Array<f64> mfcc_d(n_frames * (kNC + 1));
-    Array<f64> mfcc_dd(n_frames * (kNC + 1));
-    CHECK(aud::mfcc(sig, kFs, kNC, mfcc_c, mfcc_d, mfcc_dd) == aud::AudioStatus::kOk);
+    constexpr usize kCols = kNC + 1;
+    Array<f64> mfcc_c(n_frames * kCols);
+    Array<f64> mfcc_d(n_frames * kCols);
+    Array<f64> mfcc_dd(n_frames * kCols);
+    CHECK(aud::mfcc(sig, kFs, kNC, MutMatRef<f64>(mfcc_c.as_mut_ref(), n_frames, kCols),
+                    MutMatRef<f64>(mfcc_d.as_mut_ref(), n_frames, kCols),
+                    MutMatRef<f64>(mfcc_dd.as_mut_ref(), n_frames, kCols))
+              .is_ok());
     for (usize i = 0; i < mfcc_c.size(); ++i) {
         CHECK(keel::is_finite(mfcc_c[i]));
         CHECK(keel::is_finite(mfcc_d[i]));
         CHECK(keel::is_finite(mfcc_dd[i]));
     }
     // Atomic error: undersized delta must fail before mutating coeffs
-    Array<f64> sentinel(n_frames * (kNC + 1), -999.0);
+    Array<f64> sentinel(n_frames * kCols, -999.0);
     f64 tiny_delta[1]{};
-    CHECK(aud::mfcc(sig, kFs, kNC, sentinel, tiny_delta) == aud::AudioStatus::kInvalidArgument);
+    CHECK(aud::mfcc(sig, kFs, kNC, MutMatRef<f64>(sentinel.as_mut_ref(), n_frames, kCols),
+                    MutMatRef<f64>(tiny_delta, 1, 1))
+              .code == ErrorCode::InvalidArgument);
     CHECK_NEAR(sentinel[0], -999.0, 1e-15);
 
-    Array<f64> gtcc_c(n_frames * (kNC + 1));
-    Array<f64> gtcc_d(n_frames * (kNC + 1));
-    Array<f64> gtcc_dd(n_frames * (kNC + 1));
-    CHECK(aud::gtcc(sig, kFs, kNC, gtcc_c, gtcc_d, gtcc_dd) == aud::AudioStatus::kOk);
+    Array<f64> gtcc_c(n_frames * kCols);
+    Array<f64> gtcc_d(n_frames * kCols);
+    Array<f64> gtcc_dd(n_frames * kCols);
+    CHECK(aud::gtcc(sig, kFs, kNC, MutMatRef<f64>(gtcc_c.as_mut_ref(), n_frames, kCols),
+                    MutMatRef<f64>(gtcc_d.as_mut_ref(), n_frames, kCols),
+                    MutMatRef<f64>(gtcc_dd.as_mut_ref(), n_frames, kCols))
+              .is_ok());
     for (usize i = 0; i < gtcc_c.size(); ++i) {
         CHECK(keel::is_finite(gtcc_c[i]));
         CHECK(keel::is_finite(gtcc_d[i]));
         CHECK(keel::is_finite(gtcc_dd[i]));
     }
-    CHECK(aud::gtcc(sig, kFs, kNC, sentinel, tiny_delta) == aud::AudioStatus::kInvalidArgument);
+    CHECK(aud::gtcc(sig, kFs, kNC, MutMatRef<f64>(sentinel.as_mut_ref(), n_frames, kCols),
+                    MutMatRef<f64>(tiny_delta, 1, 1))
+              .code == ErrorCode::InvalidArgument);
     CHECK_NEAR(sentinel[0], -999.0, 1e-15);
 
     // Huge sample_rate overflow safety in audio_frame_count
@@ -414,14 +433,15 @@ void test_pitch_and_harmonic_ratio() {
     Array<f64> f0(n_pitch);
 
     const aud::PitchMethod methods[5] = {
-        aud::PitchMethod::kNcf,
-        aud::PitchMethod::kCep,
-        aud::PitchMethod::kPef,
-        aud::PitchMethod::kLhs,
-        aud::PitchMethod::kSrh,
+        aud::PitchMethod::Ncf,
+        aud::PitchMethod::Cep,
+        aud::PitchMethod::Pef,
+        aud::PitchMethod::Lhs,
+        aud::PitchMethod::Srh,
     };
     for (usize m = 0; m < 5; ++m) {
-        CHECK(aud::pitch(tone, kFs, f0, 50.0, 400.0, methods[m]) == aud::AudioStatus::kOk);
+        aud::PitchOptions opts{50.0, 400.0, methods[m]};
+        CHECK(aud::pitch(tone, kFs, opts, f0).is_ok());
         for (usize i = 1; i + 1 < n_pitch; ++i) {
             CHECK(keel::abs(f0[i] - kF0) < 10.0);
         }
@@ -433,39 +453,39 @@ void test_pitch_and_harmonic_ratio() {
         huge_tone[i] = tone[i] * 1e180;
     }
     Array<f64> f0_huge(n_pitch);
-    CHECK(aud::pitch(huge_tone, kFs, f0_huge, 50.0, 400.0, aud::PitchMethod::kNcf) == aud::AudioStatus::kOk);
+    CHECK(aud::pitch(huge_tone, kFs, {50.0, 400.0, aud::PitchMethod::Ncf}, f0_huge).is_ok());
     CHECK(keel::abs(f0_huge[n_pitch / 2] - kF0) < 10.0);
-    CHECK(aud::pitch(huge_tone, kFs, f0_huge, 50.0, 400.0, aud::PitchMethod::kCep) == aud::AudioStatus::kOk);
+    CHECK(aud::pitch(huge_tone, kFs, {50.0, 400.0, aud::PitchMethod::Cep}, f0_huge).is_ok());
     CHECK(keel::abs(f0_huge[n_pitch / 2] - kF0) < 10.0);
-    CHECK(aud::pitch(huge_tone, kFs, f0_huge, 50.0, 400.0, aud::PitchMethod::kPef) == aud::AudioStatus::kOk);
+    CHECK(aud::pitch(huge_tone, kFs, {50.0, 400.0, aud::PitchMethod::Pef}, f0_huge).is_ok());
     CHECK(keel::abs(f0_huge[n_pitch / 2] - kF0) < 10.0);
-    CHECK(aud::pitch(huge_tone, kFs, f0_huge, 50.0, 400.0, aud::PitchMethod::kSrh) == aud::AudioStatus::kOk);
+    CHECK(aud::pitch(huge_tone, kFs, {50.0, 400.0, aud::PitchMethod::Srh}, f0_huge).is_ok());
     CHECK(keel::abs(f0_huge[n_pitch / 2] - kF0) < 10.0);
 
     // Constant signal (rank-deficient autocorrelation for Levinson-Durbin in SRH)
     Array<f64> dc_sig(kN, 2.5);
-    CHECK(aud::pitch(dc_sig, kFs, f0_huge, 50.0, 400.0, aud::PitchMethod::kSrh) == aud::AudioStatus::kOk);
+    CHECK(aud::pitch(dc_sig, kFs, {50.0, 400.0, aud::PitchMethod::Srh}, f0_huge).is_ok());
     for (usize i = 0; i < n_pitch; ++i) {
         CHECK(keel::is_finite(f0_huge[i]));
     }
 
     // High max_freq > fs (regression: NCF must never select lag 0; LHS/SRH must not overflow i64)
-    CHECK(aud::pitch(tone, kFs, f0_huge, 50.0, 1e18, aud::PitchMethod::kNcf) == aud::AudioStatus::kOk);
+    CHECK(aud::pitch(tone, kFs, {50.0, 1e18, aud::PitchMethod::Ncf}, f0_huge).is_ok());
     for (usize i = 0; i < n_pitch; ++i) {
         CHECK(keel::is_finite(f0_huge[i]) && f0_huge[i] > 0.0);
     }
-    CHECK(aud::pitch(tone, kFs, f0_huge, 50.0, 1e18, aud::PitchMethod::kLhs) == aud::AudioStatus::kInvalidArgument);
-    CHECK(aud::pitch(tone, kFs, f0_huge, 50.0, 1e18, aud::PitchMethod::kSrh) == aud::AudioStatus::kOk);
+    CHECK(aud::pitch(tone, kFs, {50.0, 1e18, aud::PitchMethod::Lhs}, f0_huge).code == ErrorCode::InvalidArgument);
+    CHECK(aud::pitch(tone, kFs, {50.0, 1e18, aud::PitchMethod::Srh}, f0_huge).is_ok());
 
     const usize n_hr = aud::audio_frame_count(kN, kFs, 0.03, 0.02);
     CHECK(n_hr > 5);
     Array<f64> hr(n_hr);
-    CHECK(aud::harmonic_ratio(tone, kFs, hr) == aud::AudioStatus::kOk);
+    CHECK(aud::harmonic_ratio(tone, kFs, hr).is_ok());
     for (usize i = 0; i < n_hr; ++i) {
         CHECK(hr[i] > 0.75 && hr[i] <= 1.0);
     }
     Array<f64> hr_huge(n_hr);
-    CHECK(aud::harmonic_ratio(huge_tone, kFs, hr_huge) == aud::AudioStatus::kOk);
+    CHECK(aud::harmonic_ratio(huge_tone, kFs, hr_huge).is_ok());
     for (usize i = 0; i < n_hr; ++i) {
         CHECK(hr_huge[i] > 0.75 && hr_huge[i] <= 1.0);
     }
@@ -475,7 +495,7 @@ void test_pitch_and_harmonic_ratio() {
     for (usize i = 0; i < kN; ++i) {
         tone440[i] = keel::sin(kTau * 440.0 * keel::as<f64>(i) / kFs);
     }
-    CHECK(aud::harmonic_ratio(tone440, kFs, hr) == aud::AudioStatus::kOk);
+    CHECK(aud::harmonic_ratio(tone440, kFs, hr).is_ok());
     for (usize i = 0; i < n_hr; ++i) {
         CHECK(hr[i] > 0.9 && hr[i] <= 1.0);
     }
@@ -486,22 +506,22 @@ i32 dump_reference(StringRef dir) {
     {
         const f64 hz[10] = {0.0, 50.0, 100.0, 440.0, 1000.0, 2500.0, 4000.0, 8000.0, 12000.0, 20000.0};
         f64 mel[10]{}, mel_rt[10]{}, bark[10]{}, bark_rt[10]{}, erb[10]{}, erb_rt[10]{};
-        if (aud::hz_to_mel(hz, mel) != aud::AudioStatus::kOk) return 3;
-        if (aud::mel_to_hz(mel, mel_rt) != aud::AudioStatus::kOk) return 3;
-        if (aud::hz_to_bark(hz, bark) != aud::AudioStatus::kOk) return 3;
-        if (aud::bark_to_hz(bark, bark_rt) != aud::AudioStatus::kOk) return 3;
-        if (aud::hz_to_erb(hz, erb) != aud::AudioStatus::kOk) return 3;
-        if (aud::erb_to_hz(erb, erb_rt) != aud::AudioStatus::kOk) return 3;
+        if (!aud::hz_to_mel(hz, mel).is_ok()) return 3;
+        if (!aud::mel_to_hz(mel, mel_rt).is_ok()) return 3;
+        if (!aud::hz_to_bark(hz, bark).is_ok()) return 3;
+        if (!aud::bark_to_hz(bark, bark_rt).is_ok()) return 3;
+        if (!aud::hz_to_erb(hz, erb).is_ok()) return 3;
+        if (!aud::erb_to_hz(erb, erb_rt).is_ok()) return 3;
 
         const f64 phons[13] = {0.0, 1.0, 2.2, 12.0, 25.0, 40.0, 60.0, 75.0, 110.0, 120.0, 130.0, 144.0, 150.0};
         f64 s1[13]{}, s2[13]{};
-        if (aud::phon_to_sone(phons, s1, false) != aud::AudioStatus::kOk) return 3;
-        if (aud::phon_to_sone(phons, s2, true) != aud::AudioStatus::kOk) return 3;
+        if (!aud::phon_to_sone(phons, false, s1).is_ok()) return 3;
+        if (!aud::phon_to_sone(phons, true, s2).is_ok()) return 3;
 
         const f64 sones[12] = {0.0, 0.0005, 0.001, 0.05, 0.26, 1.0, 4.0, 10.0, 151.0, 337.6, 400.0, 1000.0};
         f64 p1[12]{}, p2[12]{};
-        if (aud::sone_to_phon(sones, p1, false) != aud::AudioStatus::kOk) return 3;
-        if (aud::sone_to_phon(sones, p2, true) != aud::AudioStatus::kOk) return 3;
+        if (!aud::sone_to_phon(sones, false, p1).is_ok()) return 3;
+        if (!aud::sone_to_phon(sones, true, p2).is_ok()) return 3;
 
         if (!write_bin(dir, "scale_hz.bin", hz, 10)) return 2;
         if (!write_bin(dir, "scale_mel.bin", mel, 10)) return 2;
@@ -548,9 +568,9 @@ i32 dump_reference(StringRef dir) {
         };
         const f64 extra[4] = {
             aud::spectral_flux(s2, s1, kInf),
-            aud::spectral_flux_c64(c2, c1, 2.0),
-            aud::spectral_flux_c64(c2, c1, 1.0),
-            aud::spectral_flux_c64(c2, c1, kInf),
+            aud::spectral_flux(c2, c1, 2.0),
+            aud::spectral_flux(c2, c1, 1.0),
+            aud::spectral_flux(c2, c1, kInf),
         };
         if (!write_bin(dir, "desc_freqs.bin", freqs, M)) return 2;
         if (!write_bin(dir, "desc_s1.bin", s1, M)) return 2;
@@ -572,7 +592,7 @@ i32 dump_reference(StringRef dir) {
         constexpr usize H = NFFT / 2 + 1;
         Array<f64> mel_fb(B * H);
         Array<f64> mel_cf(B);
-        if (aud::mel_filterbank(16000.0, B, NFFT, mel_fb, mel_cf) != aud::AudioStatus::kOk) return 3;
+        if (!aud::mel_filterbank(16000.0, B, NFFT, MutMatRef<f64>(mel_fb.as_mut_ref(), B, H), mel_cf).is_ok()) return 3;
         if (!write_bin(dir, "mel_fb.bin", mel_fb.data(), mel_fb.size())) return 2;
         if (!write_bin(dir, "mel_cf.bin", mel_cf.data(), mel_cf.size())) return 2;
 
@@ -581,8 +601,8 @@ i32 dump_reference(StringRef dir) {
             const f64 t = as<f64>(i);
             dx[i] = 0.1 * t * t - 0.7 * t + 2.0 * keel::sin(0.35 * t);
         }
-        if (aud::audio_delta(dx, 5, dy5) != aud::AudioStatus::kOk) return 3;
-        if (aud::audio_delta(dx, 9, dy9) != aud::AudioStatus::kOk) return 3;
+        if (!aud::audio_delta(dx, 5, dy5).is_ok()) return 3;
+        if (!aud::audio_delta(dx, 9, dy9).is_ok()) return 3;
         if (!write_bin(dir, "delta_x.bin", dx, 32)) return 2;
         if (!write_bin(dir, "delta_y5.bin", dy5, 32)) return 2;
         if (!write_bin(dir, "delta_y9.bin", dy9, 32)) return 2;
@@ -594,15 +614,19 @@ i32 dump_reference(StringRef dir) {
         aud::slaney_mel_band_edges(edges);
         constexpr usize NFFT = 480;
         constexpr usize H = NFFT / 2 + 1;
-        Array<f64> sfb(H * 40);
-        if (aud::slaney_mel_filterbank(16000.0, NFFT, edges, sfb) != aud::AudioStatus::kOk) return 3;
+        Array<f64> sfb(40 * H);
+        if (!aud::slaney_mel_filterbank(16000.0, NFFT, edges, MutMatRef<f64>(sfb.as_mut_ref(), 40, H)).is_ok())
+            return 3;
         if (!write_bin(dir, "slaney_edges.bin", edges, 42)) return 2;
         if (!write_bin(dir, "slaney_fb.bin", sfb.data(), sfb.size())) return 2;
 
         const f64 gt_fc[4] = {200.0, 600.0, 1500.0, 3500.0};
         Array<f64> gt_fb(4 * H), gt_fb_unnorm(4 * H);
-        if (aud::gammatone_filterbank(16000.0, gt_fc, NFFT, gt_fb, true) != aud::AudioStatus::kOk) return 3;
-        if (aud::gammatone_filterbank(16000.0, gt_fc, NFFT, gt_fb_unnorm, false) != aud::AudioStatus::kOk) return 3;
+        if (!aud::gammatone_filterbank(16000.0, gt_fc, NFFT, true, MutMatRef<f64>(gt_fb.as_mut_ref(), 4, H)).is_ok())
+            return 3;
+        if (!aud::gammatone_filterbank(16000.0, gt_fc, NFFT, false, MutMatRef<f64>(gt_fb_unnorm.as_mut_ref(), 4, H))
+                 .is_ok())
+            return 3;
         if (!write_bin(dir, "gt_fc.bin", gt_fc, 4)) return 2;
         if (!write_bin(dir, "gt_fb.bin", gt_fb.data(), gt_fb.size())) return 2;
         if (!write_bin(dir, "gt_fb_unnorm.bin", gt_fb_unnorm.data(), gt_fb_unnorm.size())) return 2;
@@ -616,9 +640,18 @@ i32 dump_reference(StringRef dir) {
             }
         }
         f64 c_log[20]{}, c_cbrt[20]{}, c_none[20]{};
-        if (aud::cepstral_coefficients(cspec, 8, 5, 4, c_log, aud::CepstralRectification::kLog) != aud::AudioStatus::kOk) return 3;
-        if (aud::cepstral_coefficients(cspec, 8, 5, 4, c_cbrt, aud::CepstralRectification::kCubicRoot) != aud::AudioStatus::kOk) return 3;
-        if (aud::cepstral_coefficients(cspec, 8, 5, 4, c_none, aud::CepstralRectification::kNone) != aud::AudioStatus::kOk) return 3;
+        if (!aud::cepstral_coefficients(MatRef<f64>(cspec, 8, 5), 4, aud::CepstralRectification::Log,
+                                        MutMatRef<f64>(c_log, 5, 4))
+                 .is_ok())
+            return 3;
+        if (!aud::cepstral_coefficients(MatRef<f64>(cspec, 8, 5), 4, aud::CepstralRectification::CubicRoot,
+                                        MutMatRef<f64>(c_cbrt, 5, 4))
+                 .is_ok())
+            return 3;
+        if (!aud::cepstral_coefficients(MatRef<f64>(cspec, 8, 5), 4, aud::CepstralRectification::None,
+                                        MutMatRef<f64>(c_none, 5, 4))
+                 .is_ok())
+            return 3;
         if (!write_bin(dir, "cep_spec.bin", cspec, 40)) return 2;
         if (!write_bin(dir, "cep_log.bin", c_log, 20)) return 2;
         if (!write_bin(dir, "cep_cbrt.bin", c_cbrt, 20)) return 2;
@@ -626,8 +659,10 @@ i32 dump_reference(StringRef dir) {
 
         const f32 cspec_f32[8] = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 2.5f, 1.25f, 0.5f};
         f32 c_log_f32[6]{};
-        if (aud::cepstral_coefficients_f32(cspec_f32, 4, 2, 3, c_log_f32, aud::CepstralRectification::kLog) !=
-            aud::AudioStatus::kOk) return 3;
+        if (!aud::cepstral_coefficients(MatRef<f32>(cspec_f32, 4, 2), 3, aud::CepstralRectification::Log,
+                                        MutMatRef<f32>(c_log_f32, 2, 3))
+                 .is_ok())
+            return 3;
         if (!write_bin(dir, "cep_spec_f32.bin", cspec_f32, 8)) return 2;
         if (!write_bin(dir, "cep_log_f32.bin", c_log_f32, 6)) return 2;
 
@@ -642,10 +677,17 @@ i32 dump_reference(StringRef dir) {
         }
         const usize nf = aud::audio_frame_count(kN, kFs, 0.03, 0.02);
         constexpr usize kNC = 13;
-        Array<f64> mc(nf * (kNC + 1)), md(nf * (kNC + 1)), mdd(nf * (kNC + 1));
-        Array<f64> gc(nf * (kNC + 1)), gd(nf * (kNC + 1)), gdd(nf * (kNC + 1));
-        if (aud::mfcc(sig, kFs, kNC, mc, md, mdd) != aud::AudioStatus::kOk) return 3;
-        if (aud::gtcc(sig, kFs, kNC, gc, gd, gdd) != aud::AudioStatus::kOk) return 3;
+        constexpr usize kCols = kNC + 1;
+        Array<f64> mc(nf * kCols), md(nf * kCols), mdd(nf * kCols);
+        Array<f64> gc(nf * kCols), gd(nf * kCols), gdd(nf * kCols);
+        if (!aud::mfcc(sig, kFs, kNC, MutMatRef<f64>(mc.as_mut_ref(), nf, kCols),
+                       MutMatRef<f64>(md.as_mut_ref(), nf, kCols), MutMatRef<f64>(mdd.as_mut_ref(), nf, kCols))
+                 .is_ok())
+            return 3;
+        if (!aud::gtcc(sig, kFs, kNC, MutMatRef<f64>(gc.as_mut_ref(), nf, kCols),
+                       MutMatRef<f64>(gd.as_mut_ref(), nf, kCols), MutMatRef<f64>(gdd.as_mut_ref(), nf, kCols))
+                 .is_ok())
+            return 3;
         if (!write_bin(dir, "sig_16k.bin", sig.data(), sig.size())) return 2;
         if (!write_bin(dir, "mfcc_c.bin", mc.data(), mc.size())) return 2;
         if (!write_bin(dir, "mfcc_d.bin", md.data(), md.size())) return 2;
@@ -668,15 +710,15 @@ i32 dump_reference(StringRef dir) {
         }
         const usize np = aud::audio_frame_count(kN, kFs, 0.052, 0.042);
         Array<f64> p_ncf(np), p_cep(np), p_pef(np), p_lhs(np), p_srh(np);
-        if (aud::pitch(tone, kFs, p_ncf, 50.0, 400.0, aud::PitchMethod::kNcf) != aud::AudioStatus::kOk) return 3;
-        if (aud::pitch(tone, kFs, p_cep, 50.0, 400.0, aud::PitchMethod::kCep) != aud::AudioStatus::kOk) return 3;
-        if (aud::pitch(tone, kFs, p_pef, 50.0, 400.0, aud::PitchMethod::kPef) != aud::AudioStatus::kOk) return 3;
-        if (aud::pitch(tone, kFs, p_lhs, 50.0, 400.0, aud::PitchMethod::kLhs) != aud::AudioStatus::kOk) return 3;
-        if (aud::pitch(tone, kFs, p_srh, 50.0, 400.0, aud::PitchMethod::kSrh) != aud::AudioStatus::kOk) return 3;
+        if (!aud::pitch(tone, kFs, {50.0, 400.0, aud::PitchMethod::Ncf}, p_ncf).is_ok()) return 3;
+        if (!aud::pitch(tone, kFs, {50.0, 400.0, aud::PitchMethod::Cep}, p_cep).is_ok()) return 3;
+        if (!aud::pitch(tone, kFs, {50.0, 400.0, aud::PitchMethod::Pef}, p_pef).is_ok()) return 3;
+        if (!aud::pitch(tone, kFs, {50.0, 400.0, aud::PitchMethod::Lhs}, p_lhs).is_ok()) return 3;
+        if (!aud::pitch(tone, kFs, {50.0, 400.0, aud::PitchMethod::Srh}, p_srh).is_ok()) return 3;
 
         const usize nhr = aud::audio_frame_count(kN, kFs, 0.03, 0.02);
         Array<f64> hr(nhr);
-        if (aud::harmonic_ratio(tone, kFs, hr) != aud::AudioStatus::kOk) return 3;
+        if (!aud::harmonic_ratio(tone, kFs, hr).is_ok()) return 3;
 
         if (!write_bin(dir, "sig_8k.bin", tone.data(), tone.size())) return 2;
         if (!write_bin(dir, "pitch_ncf.bin", p_ncf.data(), p_ncf.size())) return 2;

@@ -41,11 +41,8 @@ constexpr f64 kErbScaleLn = 1000.0 / (24.673 * 4.368);
     return y1 + slope * (x - x1);
 }
 
-[[nodiscard]] f64 eval_sone2phon_532_2(f64 s, ArrayRef<f64> coefs_s2p) noexcept {
-    if (keel::is_nan(s)) {
-        return kNaN;
-    }
-    if (s < 0.0) {
+[[nodiscard]] f64 eval_sone2phon_532_2(f64 s, MatRef<f64> coefs_s2p) noexcept {
+    if (keel::is_nan(s) || s < 0.0) {
         return kNaN;
     }
     if (s <= kTab5Sone[0]) {
@@ -56,11 +53,11 @@ constexpr f64 kErbScaleLn = 1000.0 / (24.673 * 4.368);
     }
     const f64 q[1] = {s};
     f64 y[1] = {0.0};
-    (void)keel::interp::ppval(kTab5Sone, coefs_s2p, kTab5Pieces, 4, q, y);
+    (void)keel::interp::ppval(kTab5Sone, coefs_s2p, q, y);
     return (y[0] < 0.0) ? 0.0 : y[0];
 }
 
-[[nodiscard]] f64 eval_phon2sone_532_2(f64 p, ArrayRef<f64> coefs_s2p) noexcept {
+[[nodiscard]] f64 eval_phon2sone_532_2(f64 p, MatRef<f64> coefs_s2p) noexcept {
     if (keel::is_nan(p) || p < 0.0) {
         return kNaN;
     }
@@ -104,10 +101,10 @@ constexpr f64 kErbScaleLn = 1000.0 / (24.673 * 4.368);
 }
 
 template <typename Fn>
-AudioStatus apply_unary(ArrayRef<f64> in, MutArrayRef<f64> out, Fn fn) noexcept {
+Error apply_unary(ArrayRef<f64> in, MutArrayRef<f64> out, Fn fn) noexcept {
     const usize n = in.size();
     if (out.size() < n) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (overlaps_forward(in.data(), out.data(), n)) {
         for (usize i = n; i > 0; --i) {
@@ -119,7 +116,7 @@ AudioStatus apply_unary(ArrayRef<f64> in, MutArrayRef<f64> out, Fn fn) noexcept 
             out[i] = fn(in[i]);
         }
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace
@@ -182,8 +179,9 @@ f64 phon_to_sone(f64 phon, bool iso532_2, Allocator* alloc) {
         return keel::pow(2.0, phon / 10.0 - 4.0);
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    (void)keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon, coefs_s2p, alloc);
-    return eval_phon2sone_532_2(phon, coefs_s2p);
+    (void)keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+                                       MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc);
+    return eval_phon2sone_532_2(phon, MatRef<f64>(coefs_s2p, kTab5Pieces, 4));
 }
 
 f64 sone_to_phon(f64 sone, bool iso532_2, Allocator* alloc) {
@@ -197,58 +195,71 @@ f64 sone_to_phon(f64 sone, bool iso532_2, Allocator* alloc) {
         return 40.0 + 10.0 * keel::log2(sone);
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    (void)keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon, coefs_s2p, alloc);
-    return eval_sone2phon_532_2(sone, coefs_s2p);
+    (void)keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+                                       MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc);
+    return eval_sone2phon_532_2(sone, MatRef<f64>(coefs_s2p, kTab5Pieces, 4));
 }
 
-AudioStatus hz_to_mel(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
+Error hz_to_mel(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
     return apply_unary(in, out, [](f64 v) noexcept { return hz_to_mel(v); });
 }
 
-AudioStatus mel_to_hz(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
+Error mel_to_hz(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
     return apply_unary(in, out, [](f64 v) noexcept { return mel_to_hz(v); });
 }
 
-AudioStatus hz_to_bark(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
+Error hz_to_bark(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
     return apply_unary(in, out, [](f64 v) noexcept { return hz_to_bark(v); });
 }
 
-AudioStatus bark_to_hz(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
+Error bark_to_hz(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
     return apply_unary(in, out, [](f64 v) noexcept { return bark_to_hz(v); });
 }
 
-AudioStatus hz_to_erb(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
+Error hz_to_erb(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
     return apply_unary(in, out, [](f64 v) noexcept { return hz_to_erb(v); });
 }
 
-AudioStatus erb_to_hz(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
+Error erb_to_hz(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept {
     return apply_unary(in, out, [](f64 v) noexcept { return erb_to_hz(v); });
 }
 
-AudioStatus phon_to_sone(ArrayRef<f64> in, MutArrayRef<f64> out, bool iso532_2, Allocator* alloc) {
+Error phon_to_sone(ArrayRef<f64> in, MutArrayRef<f64> out, Allocator* alloc) {
+    return phon_to_sone(in, false, out, alloc);
+}
+
+Error phon_to_sone(ArrayRef<f64> in, bool iso532_2, MutArrayRef<f64> out, Allocator* alloc) {
     if (out.size() < in.size()) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (!iso532_2) {
         return apply_unary(in, out, [](f64 v) noexcept { return phon_to_sone(v, false, nullptr); });
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    (void)keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon, coefs_s2p, alloc);
-    const ArrayRef<f64> coefs_ref(coefs_s2p, kTab5Pieces * 4);
-    return apply_unary(in, out, [coefs_ref](f64 v) noexcept { return eval_phon2sone_532_2(v, coefs_ref); });
+    KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+                                          MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
+    const MatRef<f64> coefs_ref(coefs_s2p, kTab5Pieces, 4);
+    return apply_unary(in, out,
+                       [coefs_ref](f64 v) noexcept { return eval_phon2sone_532_2(v, coefs_ref); });
 }
 
-AudioStatus sone_to_phon(ArrayRef<f64> in, MutArrayRef<f64> out, bool iso532_2, Allocator* alloc) {
+Error sone_to_phon(ArrayRef<f64> in, MutArrayRef<f64> out, Allocator* alloc) {
+    return sone_to_phon(in, false, out, alloc);
+}
+
+Error sone_to_phon(ArrayRef<f64> in, bool iso532_2, MutArrayRef<f64> out, Allocator* alloc) {
     if (out.size() < in.size()) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (!iso532_2) {
         return apply_unary(in, out, [](f64 v) noexcept { return sone_to_phon(v, false, nullptr); });
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    (void)keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon, coefs_s2p, alloc);
-    const ArrayRef<f64> coefs_ref(coefs_s2p, kTab5Pieces * 4);
-    return apply_unary(in, out, [coefs_ref](f64 v) noexcept { return eval_sone2phon_532_2(v, coefs_ref); });
+    KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+                                          MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
+    const MatRef<f64> coefs_ref(coefs_s2p, kTab5Pieces, 4);
+    return apply_unary(in, out,
+                       [coefs_ref](f64 v) noexcept { return eval_sone2phon_532_2(v, coefs_ref); });
 }
 
 } // namespace keel::audio

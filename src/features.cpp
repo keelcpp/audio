@@ -21,26 +21,26 @@ void hamming_periodic(MutArrayRef<f64> out) noexcept {
     }
 }
 
-AudioStatus mel_filterbank(f64 sample_rate, usize num_bands, usize fft_len,
-                           MutArrayRef<f64> fb_col_major,
-                           MutArrayRef<f64> center_freqs_hz) noexcept {
+Error mel_filterbank(f64 sample_rate, usize num_bands, usize fft_len, MutMatRef<f64> fb,
+                     MutArrayRef<f64> center_freqs_hz) noexcept {
     if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || fft_len == 0) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (num_bands == 0) {
-        return AudioStatus::kOk;
+        return Error::ok();
     }
     if (num_bands >= Limits<usize>::kMax - 1) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     const usize h = fft_len / 2 + 1;
-    if (num_bands > fb_col_major.size() / h || center_freqs_hz.size() < num_bands) {
-        return AudioStatus::kInvalidArgument;
+    if (fb.rows() != num_bands || fb.cols() != h || center_freqs_hz.size() < num_bands) {
+        return ErrorCode::InvalidArgument;
     }
 
+    f64* fb_ptr = fb.data();
     const usize total = num_bands * h;
     for (usize i = 0; i < total; ++i) {
-        fb_col_major[i] = 0.0;
+        fb_ptr[i] = 0.0;
     }
 
     const f64 mel_max = hz_to_mel(sample_rate * 0.5);
@@ -64,35 +64,39 @@ AudioStatus mel_filterbank(f64 sample_rate, usize num_bands, usize fft_len,
             } else if (f > f_ce && f <= f_hi && f_hi > f_ce) {
                 val = (f_hi - f) / (f_hi - f_ce);
             }
-            fb_col_major[b + k * num_bands] = val;
+            fb_ptr[b + k * num_bands] = val;
         }
         const f64 bw = f_hi - f_lo;
         if (bw > 0.0) {
             const f64 inv = 2.0 / bw;
             for (usize k = 0; k < h; ++k) {
-                fb_col_major[b + k * num_bands] *= inv;
+                fb_ptr[b + k * num_bands] *= inv;
             }
         }
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
-AudioStatus audio_delta(ArrayRef<f64> x, usize window_length, MutArrayRef<f64> y, ArrayRef<f64> zi,
-                        MutArrayRef<f64> zf, Allocator* alloc) {
+Error audio_delta(ArrayRef<f64> x, usize window_length, MutArrayRef<f64> y, Allocator* alloc) {
+    return audio_delta(x, window_length, ArrayRef<f64>{}, y, MutArrayRef<f64>{}, alloc);
+}
+
+Error audio_delta(ArrayRef<f64> x, usize window_length, ArrayRef<f64> zi, MutArrayRef<f64> y,
+                  MutArrayRef<f64> zf, Allocator* alloc) {
     if (window_length < 3 || (window_length & 1u) == 0u ||
         window_length > as<usize>(Limits<i64>::kMax)) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     const usize n = x.size();
     if (y.size() < n) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     const usize state_len = window_length - 1;
     if (!zi.empty() && zi.size() < state_len) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (!zf.empty() && zf.size() < state_len) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     const usize half = window_length / 2;
@@ -148,7 +152,7 @@ AudioStatus audio_delta(ArrayRef<f64> x, usize window_length, MutArrayRef<f64> y
             zf[i] = z[i];
         }
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace keel::audio

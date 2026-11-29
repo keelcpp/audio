@@ -21,16 +21,18 @@ struct FrameGeometry {
     return a != 0 && b > Limits<usize>::kMax / a;
 }
 
-FrameGeometry compute_frame_geometry(usize num_samples, f64 sample_rate, f64 win_sec, f64 overlap_sec) noexcept {
+FrameGeometry compute_frame_geometry(usize num_samples, f64 sample_rate, f64 win_sec,
+                                     f64 overlap_sec) noexcept {
     FrameGeometry g{};
-    if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || !(win_sec > 0.0) || !keel::is_finite(win_sec) ||
-        !(overlap_sec >= 0.0) || !keel::is_finite(overlap_sec)) {
+    if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || !(win_sec > 0.0) ||
+        !keel::is_finite(win_sec) || !(overlap_sec >= 0.0) || !keel::is_finite(overlap_sec)) {
         return g;
     }
     const f64 w_f = sample_rate * win_sec;
     const f64 o_f = sample_rate * overlap_sec;
     constexpr f64 kMaxSafeSamples = 4503599627370496.0; // 2^52
-    if (!keel::is_finite(w_f) || !keel::is_finite(o_f) || w_f >= kMaxSafeSamples || o_f >= kMaxSafeSamples) {
+    if (!keel::is_finite(w_f) || !keel::is_finite(o_f) || w_f >= kMaxSafeSamples ||
+        o_f >= kMaxSafeSamples) {
         return g;
     }
     const i64 w_i = keel::round_i64(w_f);
@@ -49,20 +51,20 @@ FrameGeometry compute_frame_geometry(usize num_samples, f64 sample_rate, f64 win
 }
 
 [[nodiscard]] bool valid_rectification(CepstralRectification rect) noexcept {
-    return rect == CepstralRectification::kLog || rect == CepstralRectification::kCubicRoot ||
-           rect == CepstralRectification::kNone;
+    return rect == CepstralRectification::Log || rect == CepstralRectification::CubicRoot ||
+           rect == CepstralRectification::None;
 }
 
 f64 rectify_value(f64 v, CepstralRectification rect, f64 log_floor) noexcept {
     switch (rect) {
-        case CepstralRectification::kLog: {
-            const f64 r = (v > 0.0) ? keel::log10(v) : log_floor;
-            return (r < log_floor) ? log_floor : r;
-        }
-        case CepstralRectification::kCubicRoot:
-            return keel::cbrt(v);
-        case CepstralRectification::kNone:
-            return v;
+    case CepstralRectification::Log: {
+        const f64 r = (v > 0.0) ? keel::log10(v) : log_floor;
+        return (r < log_floor) ? log_floor : r;
+    }
+    case CepstralRectification::CubicRoot:
+        return keel::cbrt(v);
+    case CepstralRectification::None:
+        return v;
     }
     return v;
 }
@@ -93,7 +95,8 @@ f64 rectify_value(f64 v, CepstralRectification rect, f64 log_floor) noexcept {
     return 2.0 * keel::log(max_abs) + keel::log(scaled_energy);
 }
 
-void build_dct2_basis(usize num_bands, usize num_coeffs, MutArrayRef<f64> basis_col_major) noexcept {
+void build_dct2_basis(usize num_bands, usize num_coeffs,
+                      MutArrayRef<f64> basis_col_major) noexcept {
     const f64 l_f = as<f64>(num_bands);
     const f64 a = keel::sqrt(1.0 / l_f);
     const f64 b = keel::sqrt(2.0 / l_f);
@@ -108,50 +111,46 @@ void build_dct2_basis(usize num_bands, usize num_coeffs, MutArrayRef<f64> basis_
     }
 }
 
-AudioStatus compute_deltas(ArrayRef<f64> coeffs_col_major, usize num_frames, usize num_cols,
-                           MutArrayRef<f64> delta_col_major, MutArrayRef<f64> delta_delta_col_major,
-                           Allocator* scratch_alloc) {
+Error compute_deltas(MatRef<f64> coeffs, MutMatRef<f64> delta, MutMatRef<f64> delta_delta,
+                     Allocator* scratch_alloc) {
+    const usize num_frames = coeffs.rows();
+    const usize num_cols = coeffs.cols();
     const usize total = num_frames * num_cols;
-    const bool want_d = !delta_col_major.empty();
-    const bool want_dd = !delta_delta_col_major.empty();
+    const bool want_d = !delta.empty();
+    const bool want_dd = !delta_delta.empty();
     if (!want_d && !want_dd) {
-        return AudioStatus::kOk;
+        return Error::ok();
     }
-    if (want_d && delta_col_major.size() < total) {
-        return AudioStatus::kInvalidArgument;
+    if (want_d && (delta.rows() != num_frames || delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
     }
-    if (want_dd && delta_delta_col_major.size() < total) {
-        return AudioStatus::kInvalidArgument;
+    if (want_dd && (delta_delta.rows() != num_frames || delta_delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
     }
 
     Array<f64> temp_d(want_d ? 0 : total, scratch_alloc);
-    MutArrayRef<f64> d_buf = want_d ? delta_col_major : MutArrayRef<f64>(temp_d.data(), total);
+    f64* d_ptr = want_d ? delta.data() : temp_d.data();
 
     for (usize c = 0; c < num_cols; ++c) {
-        const ArrayRef<f64> src_col(coeffs_col_major.data() + c * num_frames, num_frames);
-        const MutArrayRef<f64> dst_col(d_buf.data() + c * num_frames, num_frames);
-        const AudioStatus st = audio_delta(src_col, 9, dst_col, {}, {}, scratch_alloc);
-        if (st != AudioStatus::kOk) {
-            return st;
-        }
+        const ArrayRef<f64> src_col(coeffs.data() + c * num_frames, num_frames);
+        const MutArrayRef<f64> dst_col(d_ptr + c * num_frames, num_frames);
+        KEEL_TRY(audio_delta(src_col, 9, dst_col, scratch_alloc));
     }
 
     if (want_dd) {
         for (usize c = 0; c < num_cols; ++c) {
-            const ArrayRef<f64> src_col(d_buf.data() + c * num_frames, num_frames);
-            const MutArrayRef<f64> dst_col(delta_delta_col_major.data() + c * num_frames, num_frames);
-            const AudioStatus st = audio_delta(src_col, 9, dst_col, {}, {}, scratch_alloc);
-            if (st != AudioStatus::kOk) {
-                return st;
-            }
+            const ArrayRef<f64> src_col(d_ptr + c * num_frames, num_frames);
+            const MutArrayRef<f64> dst_col(delta_delta.data() + c * num_frames, num_frames);
+            KEEL_TRY(audio_delta(src_col, 9, dst_col, scratch_alloc));
         }
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace
 
-usize audio_frame_count(usize num_samples, f64 sample_rate, f64 win_sec, f64 overlap_sec) noexcept {
+usize audio_frame_count(usize num_samples, f64 sample_rate, f64 win_sec,
+                        f64 overlap_sec) noexcept {
     return compute_frame_geometry(num_samples, sample_rate, win_sec, overlap_sec).num_frames;
 }
 
@@ -170,20 +169,22 @@ void slaney_mel_band_edges(MutArrayRef<f64> edges) noexcept {
     }
 }
 
-AudioStatus slaney_mel_filterbank(f64 sample_rate, usize fft_len, ArrayRef<f64> edges,
-                                  MutArrayRef<f64> fb_col_major) noexcept {
-    if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || fft_len == 0 || edges.size() < 3) {
-        return AudioStatus::kInvalidArgument;
+Error slaney_mel_filterbank(f64 sample_rate, usize fft_len, ArrayRef<f64> edges,
+                            MutMatRef<f64> fb) noexcept {
+    if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || fft_len == 0 ||
+        edges.size() < 3) {
+        return ErrorCode::InvalidArgument;
     }
     const usize h = fft_len / 2 + 1;
     const usize num_bands = edges.size() - 2;
-    if (num_bands > fb_col_major.size() / h) {
-        return AudioStatus::kInvalidArgument;
+    if (fb.rows() != num_bands || fb.cols() != h) {
+        return ErrorCode::InvalidArgument;
     }
 
-    const usize total = h * num_bands;
+    f64* fb_ptr = fb.data();
+    const usize total = num_bands * h;
     for (usize i = 0; i < total; ++i) {
-        fb_col_major[i] = 0.0;
+        fb_ptr[i] = 0.0;
     }
 
     const f64 bin_to_hz = sample_rate / as<f64>(fft_len);
@@ -203,7 +204,6 @@ AudioStatus slaney_mel_filterbank(f64 sample_rate, usize fft_len, ArrayRef<f64> 
         }
 
         const f64 norm = 2.0 / base_w;
-        f64* col = fb_col_major.data() + k * h;
         for (usize j = 0; j < h; ++j) {
             const f64 f = as<f64>(j) * bin_to_hz;
             const f64 rise = (f - left) / rise_w;
@@ -212,32 +212,38 @@ AudioStatus slaney_mel_filterbank(f64 sample_rate, usize fft_len, ArrayRef<f64> 
             if (w < 0.0) {
                 w = 0.0;
             }
-            col[j] = w * norm;
+            fb_ptr[k + j * num_bands] = w * norm;
         }
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
-AudioStatus gammatone_filterbank(f64 sample_rate, ArrayRef<f64> center_freqs_hz, usize fft_len,
-                                 MutArrayRef<f64> fb_row_major, bool bandwidth_normalize) noexcept {
+Error gammatone_filterbank(f64 sample_rate, ArrayRef<f64> center_freqs_hz, usize fft_len,
+                           MutMatRef<f64> fb) noexcept {
+    return gammatone_filterbank(sample_rate, center_freqs_hz, fft_len, true, fb);
+}
+
+Error gammatone_filterbank(f64 sample_rate, ArrayRef<f64> center_freqs_hz, usize fft_len,
+                           bool bandwidth_normalize, MutMatRef<f64> fb) noexcept {
     if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || fft_len == 0) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     const usize num_bands = center_freqs_hz.size();
     if (num_bands == 0) {
-        return AudioStatus::kOk;
+        return Error::ok();
     }
     const usize h = fft_len / 2 + 1;
-    if (num_bands > fb_row_major.size() / h) {
-        return AudioStatus::kInvalidArgument;
+    if (fb.rows() != num_bands || fb.cols() != h) {
+        return ErrorCode::InvalidArgument;
     }
     for (usize i = 0; i < num_bands; ++i) {
         const f64 cf = center_freqs_hz[i];
         if (!keel::is_finite(cf) || cf < 0.0) {
-            return AudioStatus::kInvalidArgument;
+            return ErrorCode::InvalidArgument;
         }
     }
 
+    f64* fb_ptr = fb.data();
     const f64 t = 1.0 / sample_rate;
     constexpr f64 kEarQ = 9.26449;
     constexpr f64 kMinBw = 24.7;
@@ -272,15 +278,15 @@ AudioStatus gammatone_filterbank(f64 sample_rate, ArrayRef<f64> center_freqs_hz,
         const c64 term2 = -2.0 * exp4j * t + 2.0 * exp_2j * t * (cos_t + s32b * sin_t);
         const c64 term3 = -2.0 * exp4j * t + 2.0 * exp_2j * t * (cos_t - s32a * sin_t);
         const c64 term4 = -2.0 * exp4j * t + 2.0 * exp_2j * t * (cos_t + s32a * sin_t);
-        const c64 denom_simple = -2.0 * exp_m2bt - 2.0 * exp4j + 2.0 * (c64(1.0, 0.0) + exp4j) * exp_mbt;
+        const c64 denom_simple =
+            -2.0 * exp_m2bt - 2.0 * exp4j + 2.0 * (c64(1.0, 0.0) + exp4j) * exp_mbt;
         const c64 denom2 = denom_simple * denom_simple;
         const c64 denom4 = denom2 * denom2;
         const f64 gain = keel::abs((term1 * term2 * term3 * term4) / denom4);
 
-        f64* row = fb_row_major.data() + i * h;
         if (!(gain > 0.0) || !keel::is_finite(gain)) {
             for (usize k = 0; k < h; ++k) {
-                row[k] = 0.0;
+                fb_ptr[i + k * num_bands] = 0.0;
             }
             continue;
         }
@@ -307,47 +313,49 @@ AudioStatus gammatone_filterbank(f64 sample_rate, ArrayRef<f64> center_freqs_hz,
             const c64 num3 = c64(a0, 0.0) + a13 * zinv;
             const c64 num4 = c64(a0, 0.0) + a14 * zinv;
             const c64 h_tot = (num1 * num2 * num3 * num4) / den4;
-            row[k] = keel::abs(h_tot) * scale;
+            fb_ptr[i + k * num_bands] = keel::abs(h_tot) * scale;
         }
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
-AudioStatus cepstral_coefficients(ArrayRef<f64> spectra_col_major, usize num_bands, usize num_frames,
-                                  usize num_coeffs, MutArrayRef<f64> coeffs_col_major,
-                                  CepstralRectification rect, Allocator* alloc) {
-    if (num_coeffs <= 1 || !valid_rectification(rect)) {
-        return AudioStatus::kInvalidArgument;
+Error cepstral_coefficients(MatRef<f64> spectra, usize num_coeffs, MutMatRef<f64> coeffs,
+                            Allocator* alloc) {
+    return cepstral_coefficients(spectra, num_coeffs, CepstralRectification::Log, coeffs, alloc);
+}
+
+Error cepstral_coefficients(MatRef<f64> spectra, usize num_coeffs, CepstralRectification rect,
+                            MutMatRef<f64> coeffs, Allocator* alloc) {
+    if (num_coeffs <= 1 || !valid_rectification(rect) || spectra.empty()) {
+        return ErrorCode::InvalidArgument;
     }
-    if (num_bands == 0 || num_frames == 0) {
-        return AudioStatus::kOk;
-    }
+    const usize num_bands = spectra.rows();
+    const usize num_frames = spectra.cols();
     if (mul_overflows(num_bands, num_frames) || mul_overflows(num_frames, num_coeffs) ||
-        mul_overflows(num_coeffs, num_bands)) {
-        return AudioStatus::kInvalidArgument;
+        mul_overflows(num_coeffs, num_bands) || coeffs.rows() != num_frames ||
+        coeffs.cols() != num_coeffs) {
+        return ErrorCode::InvalidArgument;
     }
     const usize in_total = num_bands * num_frames;
-    const usize out_total = num_frames * num_coeffs;
-    if (spectra_col_major.size() < in_total || coeffs_col_major.size() < out_total) {
-        return AudioStatus::kInvalidArgument;
-    }
+    const f64* s_ptr = spectra.data();
+    f64* c_ptr = coeffs.data();
 
-    if (rect != CepstralRectification::kNone) {
+    if (rect != CepstralRectification::None) {
         for (usize i = 0; i < in_total; ++i) {
-            if (!(spectra_col_major[i] >= 0.0)) {
-                return AudioStatus::kInvalidArgument;
+            if (!(s_ptr[i] >= 0.0)) {
+                return ErrorCode::InvalidArgument;
             }
         }
     }
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     Array<f64> basis(num_coeffs * num_bands, scratch.allocator());
-    build_dct2_basis(num_bands, num_coeffs, basis);
+    build_dct2_basis(num_bands, num_coeffs, basis.as_mut_ref());
 
     const f64 log_floor = keel::log10(Limits<f64>::kMinPositive);
     Array<f64> rectified(in_total, scratch.allocator());
     for (usize i = 0; i < in_total; ++i) {
-        rectified[i] = rectify_value(spectra_col_major[i], rect, log_floor);
+        rectified[i] = rectify_value(s_ptr[i], rect, log_floor);
     }
 
     for (usize a = 0; a < num_frames; ++a) {
@@ -357,47 +365,49 @@ AudioStatus cepstral_coefficients(ArrayRef<f64> spectra_col_major, usize num_ban
             for (usize l = 0; l < num_bands; ++l) {
                 acc += basis[k + l * num_coeffs] * rectified[s_base + l];
             }
-            coeffs_col_major[a + k * num_frames] = acc;
+            c_ptr[a + k * num_frames] = acc;
         }
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
-AudioStatus cepstral_coefficients_f32(ArrayRef<f32> spectra_col_major, usize num_bands, usize num_frames,
-                                      usize num_coeffs, MutArrayRef<f32> coeffs_col_major,
-                                      CepstralRectification rect, Allocator* alloc) {
-    if (num_coeffs <= 1 || !valid_rectification(rect)) {
-        return AudioStatus::kInvalidArgument;
+Error cepstral_coefficients(MatRef<f32> spectra, usize num_coeffs, MutMatRef<f32> coeffs,
+                            Allocator* alloc) {
+    return cepstral_coefficients(spectra, num_coeffs, CepstralRectification::Log, coeffs, alloc);
+}
+
+Error cepstral_coefficients(MatRef<f32> spectra, usize num_coeffs, CepstralRectification rect,
+                            MutMatRef<f32> coeffs, Allocator* alloc) {
+    if (num_coeffs <= 1 || !valid_rectification(rect) || spectra.empty()) {
+        return ErrorCode::InvalidArgument;
     }
-    if (num_bands == 0 || num_frames == 0) {
-        return AudioStatus::kOk;
-    }
+    const usize num_bands = spectra.rows();
+    const usize num_frames = spectra.cols();
     if (mul_overflows(num_bands, num_frames) || mul_overflows(num_frames, num_coeffs) ||
-        mul_overflows(num_coeffs, num_bands)) {
-        return AudioStatus::kInvalidArgument;
+        mul_overflows(num_coeffs, num_bands) || coeffs.rows() != num_frames ||
+        coeffs.cols() != num_coeffs) {
+        return ErrorCode::InvalidArgument;
     }
     const usize in_total = num_bands * num_frames;
-    const usize out_total = num_frames * num_coeffs;
-    if (spectra_col_major.size() < in_total || coeffs_col_major.size() < out_total) {
-        return AudioStatus::kInvalidArgument;
-    }
+    const f32* s_ptr = spectra.data();
+    f32* c_ptr = coeffs.data();
 
-    if (rect != CepstralRectification::kNone) {
+    if (rect != CepstralRectification::None) {
         for (usize i = 0; i < in_total; ++i) {
-            if (!(as<f64>(spectra_col_major[i]) >= 0.0)) {
-                return AudioStatus::kInvalidArgument;
+            if (!(as<f64>(s_ptr[i]) >= 0.0)) {
+                return ErrorCode::InvalidArgument;
             }
         }
     }
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     Array<f64> basis(num_coeffs * num_bands, scratch.allocator());
-    build_dct2_basis(num_bands, num_coeffs, basis);
+    build_dct2_basis(num_bands, num_coeffs, basis.as_mut_ref());
 
     const f64 log_floor = keel::log10(as<f64>(Limits<f32>::kMinPositive));
     Array<f32> rectified(in_total, scratch.allocator());
     for (usize i = 0; i < in_total; ++i) {
-        rectified[i] = as<f32>(rectify_value(as<f64>(spectra_col_major[i]), rect, log_floor));
+        rectified[i] = as<f32>(rectify_value(as<f64>(s_ptr[i]), rect, log_floor));
     }
 
     for (usize a = 0; a < num_frames; ++a) {
@@ -407,69 +417,63 @@ AudioStatus cepstral_coefficients_f32(ArrayRef<f32> spectra_col_major, usize num
             for (usize l = 0; l < num_bands; ++l) {
                 acc += as<f32>(basis[k + l * num_coeffs]) * rectified[s_base + l];
             }
-            coeffs_col_major[a + k * num_frames] = acc;
+            c_ptr[a + k * num_frames] = acc;
         }
     }
-    return AudioStatus::kOk;
+    return Error::ok();
 }
 
-AudioStatus mfcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutArrayRef<f64> coeffs_col_major,
-                 MutArrayRef<f64> delta_col_major, MutArrayRef<f64> delta_delta_col_major, Allocator* alloc) {
+Error mfcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutMatRef<f64> coeffs,
+           MutMatRef<f64> delta, MutMatRef<f64> delta_delta, Allocator* alloc) {
     if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || num_coeffs <= 1 ||
         num_coeffs == Limits<usize>::kMax) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     const FrameGeometry fg = compute_frame_geometry(x.size(), sample_rate, 0.03, 0.02);
     if (fg.num_frames == 0 || fg.win_len == 0) {
-        return AudioStatus::kOk;
+        return Error::ok();
     }
     const usize num_cols = num_coeffs + 1;
     constexpr usize kNumEdges = 42;
     constexpr usize kNumBands = kNumEdges - 2;
     if (mul_overflows(fg.num_frames, num_cols) || mul_overflows(kNumBands, fg.num_frames)) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::Overflow;
     }
-    const usize out_total = fg.num_frames * num_cols;
-    if (coeffs_col_major.size() < out_total) {
-        return AudioStatus::kInvalidArgument;
+    if (coeffs.rows() != fg.num_frames || coeffs.cols() != num_cols) {
+        return ErrorCode::InvalidArgument;
     }
-    if (!delta_col_major.empty() && delta_col_major.size() < out_total) {
-        return AudioStatus::kInvalidArgument;
+    if (!delta.empty() && (delta.rows() != fg.num_frames || delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
     }
-    if (!delta_delta_col_major.empty() && delta_delta_col_major.size() < out_total) {
-        return AudioStatus::kInvalidArgument;
+    if (!delta_delta.empty() &&
+        (delta_delta.rows() != fg.num_frames || delta_delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
     }
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     const usize fft_len = fg.win_len;
     const usize h = fft_len / 2 + 1;
-    if (mul_overflows(h, kNumBands)) {
-        return AudioStatus::kInvalidArgument;
+    if (mul_overflows(kNumBands, h)) {
+        return ErrorCode::Overflow;
     }
 
     Array<f64> win(fg.win_len, scratch.allocator());
-    hamming_periodic(win);
+    hamming_periodic(win.as_mut_ref());
 
     Array<f64> edges(kNumEdges, scratch.allocator());
-    slaney_mel_band_edges(edges);
+    slaney_mel_band_edges(edges.as_mut_ref());
 
-    Array<f64> fb(h * kNumBands, scratch.allocator());
-    const AudioStatus fb_st = slaney_mel_filterbank(sample_rate, fft_len, edges, fb);
-    if (fb_st != AudioStatus::kOk) {
-        return fb_st;
-    }
+    Array<f64> fb(kNumBands * h, scratch.allocator());
+    KEEL_TRY(slaney_mel_filterbank(sample_rate, fft_len, edges.as_ref(),
+                                   MutMatRef<f64>(fb.as_mut_ref(), kNumBands, h)));
 
-    auto plan_res = fft::FftPlan1D::create(fft_len, scratch.allocator());
-    if (!plan_res.is_ok()) {
-        return AudioStatus::kInvalidArgument;
-    }
-    const fft::FftPlan1D& plan = plan_res.value();
+    KEEL_TRY_ASSIGN(fft::FftPlan1D plan, fft::FftPlan1D::create(fft_len, scratch.allocator()));
 
     Array<f64> frame(fg.win_len, scratch.allocator());
     Array<c64> half_spec(h, scratch.allocator());
     Array<f64> mag(h, scratch.allocator());
-    Array<f64> mel_mag(kNumBands * fg.num_frames, scratch.allocator());
+    Array<f64> mel_mag(kNumBands * fg.num_frames, 0.0, scratch.allocator());
     Array<f64> log_e(fg.num_frames, scratch.allocator());
 
     for (usize f = 0; f < fg.num_frames; ++f) {
@@ -479,47 +483,47 @@ AudioStatus mfcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutArrayRef
             frame[i] = x[start + i] * win[i];
         }
 
-        plan.exec_rfft(frame, half_spec);
+        plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref());
         for (usize j = 0; j < h; ++j) {
             mag[j] = keel::abs(half_spec[j]);
         }
 
-        for (usize b = 0; b < kNumBands; ++b) {
-            f64 s = 0.0;
-            const f64* fb_col = fb.data() + b * h;
-            for (usize j = 0; j < h; ++j) {
-                s += fb_col[j] * mag[j];
+        f64* mel_col = mel_mag.data() + f * kNumBands;
+        for (usize j = 0; j < h; ++j) {
+            const f64 mj = mag[j];
+            const f64* fb_col = fb.data() + j * kNumBands;
+            for (usize b = 0; b < kNumBands; ++b) {
+                mel_col[b] += fb_col[b] * mj;
             }
-            mel_mag[b + f * kNumBands] = s;
         }
     }
 
     Array<f64> cep(fg.num_frames * num_coeffs, scratch.allocator());
-    const AudioStatus cep_st =
-        cepstral_coefficients(mel_mag, kNumBands, fg.num_frames, num_coeffs, cep, CepstralRectification::kLog,
-                              scratch.allocator());
-    if (cep_st != AudioStatus::kOk) {
-        return cep_st;
-    }
+    KEEL_TRY(cepstral_coefficients(MatRef<f64>(mel_mag.as_ref(), kNumBands, fg.num_frames),
+                                   num_coeffs, CepstralRectification::Log,
+                                   MutMatRef<f64>(cep.as_mut_ref(), fg.num_frames, num_coeffs),
+                                   scratch.allocator()));
 
+    f64* c_ptr = coeffs.data();
     for (usize f = 0; f < fg.num_frames; ++f) {
-        coeffs_col_major[f] = log_e[f];
+        c_ptr[f] = log_e[f];
     }
     for (usize n = 0; n < num_coeffs; ++n) {
         for (usize f = 0; f < fg.num_frames; ++f) {
-            coeffs_col_major[f + (n + 1) * fg.num_frames] = cep[f + n * fg.num_frames];
+            c_ptr[f + (n + 1) * fg.num_frames] = cep[f + n * fg.num_frames];
         }
     }
 
-    return compute_deltas(ArrayRef<f64>(coeffs_col_major.data(), out_total), fg.num_frames, num_cols,
-                          delta_col_major, delta_delta_col_major, scratch.allocator());
+    return compute_deltas(MatRef<f64>(ArrayRef<f64>(c_ptr, fg.num_frames * num_cols), fg.num_frames,
+                                      num_cols),
+                          delta, delta_delta, scratch.allocator());
 }
 
-AudioStatus gtcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutArrayRef<f64> coeffs_col_major,
-                 MutArrayRef<f64> delta_col_major, MutArrayRef<f64> delta_delta_col_major, Allocator* alloc) {
+Error gtcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutMatRef<f64> coeffs,
+           MutMatRef<f64> delta, MutMatRef<f64> delta_delta, Allocator* alloc) {
     if (!(sample_rate > 0.0) || !keel::is_finite(sample_rate) || num_coeffs <= 1 ||
         num_coeffs == Limits<usize>::kMax) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     const FrameGeometry fg = compute_frame_geometry(x.size(), sample_rate, 0.03, 0.02);
@@ -531,30 +535,30 @@ AudioStatus gtcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutArrayRef
     const usize num_bands = (diff_erb > 0.0) ? as<usize>(diff_erb) : 0;
 
     if (fg.num_frames == 0 || fg.win_len == 0 || num_bands == 0) {
-        return AudioStatus::kOk;
+        return Error::ok();
     }
     const usize num_cols = num_coeffs + 1;
     const usize fft_len = fg.win_len;
     const usize h = fft_len / 2 + 1;
     if (mul_overflows(fg.num_frames, num_cols) || mul_overflows(num_bands, h) ||
         mul_overflows(num_bands, fg.num_frames)) {
-        return AudioStatus::kInvalidArgument;
+        return ErrorCode::Overflow;
     }
-    const usize out_total = fg.num_frames * num_cols;
-    if (coeffs_col_major.size() < out_total) {
-        return AudioStatus::kInvalidArgument;
+    if (coeffs.rows() != fg.num_frames || coeffs.cols() != num_cols) {
+        return ErrorCode::InvalidArgument;
     }
-    if (!delta_col_major.empty() && delta_col_major.size() < out_total) {
-        return AudioStatus::kInvalidArgument;
+    if (!delta.empty() && (delta.rows() != fg.num_frames || delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
     }
-    if (!delta_delta_col_major.empty() && delta_delta_col_major.size() < out_total) {
-        return AudioStatus::kInvalidArgument;
+    if (!delta_delta.empty() &&
+        (delta_delta.rows() != fg.num_frames || delta_delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
     }
 
     ArenaTemp scratch = keel::get_scratch(alloc);
 
     Array<f64> win(fg.win_len, scratch.allocator());
-    hamming_periodic(win);
+    hamming_periodic(win.as_mut_ref());
 
     Array<f64> fc(num_bands, scratch.allocator());
     if (num_bands == 1) {
@@ -567,21 +571,15 @@ AudioStatus gtcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutArrayRef
     }
 
     Array<f64> bank(num_bands * h, scratch.allocator());
-    const AudioStatus gb_st = gammatone_filterbank(sample_rate, fc, fft_len, bank, true);
-    if (gb_st != AudioStatus::kOk) {
-        return gb_st;
-    }
+    KEEL_TRY(gammatone_filterbank(sample_rate, fc.as_ref(), fft_len, true,
+                                  MutMatRef<f64>(bank.as_mut_ref(), num_bands, h)));
 
-    auto plan_res = fft::FftPlan1D::create(fft_len, scratch.allocator());
-    if (!plan_res.is_ok()) {
-        return AudioStatus::kInvalidArgument;
-    }
-    const fft::FftPlan1D& plan = plan_res.value();
+    KEEL_TRY_ASSIGN(fft::FftPlan1D plan, fft::FftPlan1D::create(fft_len, scratch.allocator()));
 
     Array<f64> frame(fg.win_len, scratch.allocator());
     Array<c64> half_spec(h, scratch.allocator());
     Array<f64> mag(h, scratch.allocator());
-    Array<f64> band_mag(num_bands * fg.num_frames, scratch.allocator());
+    Array<f64> band_mag(num_bands * fg.num_frames, 0.0, scratch.allocator());
     Array<f64> log_e(fg.num_frames, scratch.allocator());
 
     const bool nyquist_single = ((fft_len & 1u) == 0u);
@@ -592,44 +590,51 @@ AudioStatus gtcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutArrayRef
             frame[i] = x[start + i] * win[i];
         }
 
-        plan.exec_rfft(frame, half_spec);
+        plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref());
         for (usize j = 0; j < h; ++j) {
             mag[j] = keel::abs(half_spec[j]);
         }
 
+        f64* bm_col = band_mag.data() + f * num_bands;
+        const f64 m0 = mag[0];
         for (usize b = 0; b < num_bands; ++b) {
-            const f64* bank_row = bank.data() + b * h;
-            f64 s = bank_row[0] * mag[0];
-            for (usize k = 1; k + 1 < h; ++k) {
-                s += 2.0 * bank_row[k] * mag[k];
+            bm_col[b] = bank[b] * m0;
+        }
+        for (usize k = 1; k + 1 < h; ++k) {
+            const f64 mk = 2.0 * mag[k];
+            const f64* bank_col = bank.data() + k * num_bands;
+            for (usize b = 0; b < num_bands; ++b) {
+                bm_col[b] += bank_col[b] * mk;
             }
-            if (h > 1) {
-                const f64 last = bank_row[h - 1] * mag[h - 1];
-                s += nyquist_single ? last : (2.0 * last);
+        }
+        if (h > 1) {
+            const f64 m_last = nyquist_single ? mag[h - 1] : (2.0 * mag[h - 1]);
+            const f64* bank_col = bank.data() + (h - 1) * num_bands;
+            for (usize b = 0; b < num_bands; ++b) {
+                bm_col[b] += bank_col[b] * m_last;
             }
-            band_mag[b + f * num_bands] = s;
         }
     }
 
     Array<f64> cep(fg.num_frames * num_coeffs, scratch.allocator());
-    const AudioStatus cep_st =
-        cepstral_coefficients(band_mag, num_bands, fg.num_frames, num_coeffs, cep, CepstralRectification::kLog,
-                              scratch.allocator());
-    if (cep_st != AudioStatus::kOk) {
-        return cep_st;
-    }
+    KEEL_TRY(cepstral_coefficients(MatRef<f64>(band_mag.as_ref(), num_bands, fg.num_frames),
+                                   num_coeffs, CepstralRectification::Log,
+                                   MutMatRef<f64>(cep.as_mut_ref(), fg.num_frames, num_coeffs),
+                                   scratch.allocator()));
 
+    f64* c_ptr = coeffs.data();
     for (usize f = 0; f < fg.num_frames; ++f) {
-        coeffs_col_major[f] = log_e[f];
+        c_ptr[f] = log_e[f];
     }
     for (usize n = 0; n < num_coeffs; ++n) {
         for (usize f = 0; f < fg.num_frames; ++f) {
-            coeffs_col_major[f + (n + 1) * fg.num_frames] = cep[f + n * fg.num_frames];
+            c_ptr[f + (n + 1) * fg.num_frames] = cep[f + n * fg.num_frames];
         }
     }
 
-    return compute_deltas(ArrayRef<f64>(coeffs_col_major.data(), out_total), fg.num_frames, num_cols,
-                          delta_col_major, delta_delta_col_major, scratch.allocator());
+    return compute_deltas(MatRef<f64>(ArrayRef<f64>(c_ptr, fg.num_frames * num_cols), fg.num_frames,
+                                      num_cols),
+                          delta, delta_delta, scratch.allocator());
 }
 
 } // namespace keel::audio

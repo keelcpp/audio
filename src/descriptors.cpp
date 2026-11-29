@@ -490,7 +490,7 @@ f64 spectral_flux(ArrayRef<f64> current, ArrayRef<f64> previous, f64 norm_p) noe
     return max_d * keel::pow(s, 1.0 / norm_p);
 }
 
-f64 spectral_flux_c64(ArrayRef<c64> current, ArrayRef<c64> previous, f64 norm_p) noexcept {
+f64 spectral_flux(ArrayRef<c64> current, ArrayRef<c64> previous, f64 norm_p) noexcept {
     const usize m = keel::min(current.size(), previous.size());
     if (m == 0 || !(norm_p > 0.0)) {
         return 0.0;
