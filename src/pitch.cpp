@@ -291,13 +291,13 @@ Error pitch_cep(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& 
             frame[n] = 0.0;
         }
 
-        plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref());
+        KEEL_TRY(plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref()));
         for (usize k = 0; k < half; ++k) {
             const f64 mag = keel::hypot(half_spec[k].real(), half_spec[k].imag());
             const f64 lp = (mag > 0.0) ? (2.0 * keel::log(mag)) : log_floor;
             log_half[k] = c64((lp < log_floor) ? log_floor : lp, 0.0);
         }
-        plan.exec_irfft(log_half.as_ref(), cep.as_mut_ref());
+        KEEL_TRY(plan.exec_irfft(log_half.as_ref(), cep.as_mut_ref()));
 
         i64 q_best = q_lo;
         f64 c_best = -Limits<f64>::infinity();
@@ -393,7 +393,7 @@ Error pitch_pef(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& 
         for (usize i = sp.win_len; i < nfft; ++i) {
             frame[i] = 0.0;
         }
-        plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref());
+        KEEL_TRY(plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref()));
         for (usize k = 0; k < pbins; ++k) {
             const f64 re = half_spec[k].real();
             const f64 im = half_spec[k].imag();
@@ -491,7 +491,7 @@ Error pitch_lhs(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& 
             frame[n] = s;
         }
 
-        plan.exec_real_to_complex(frame.as_ref(), full_spec.as_mut_ref());
+        KEEL_TRY(plan.exec_real_to_complex(frame.as_ref(), full_spec.as_mut_ref()));
         for (usize k = 0; k < k_bins; ++k) {
             const f64 m = keel::abs(full_spec[k]);
             log_mag[k] = (m > 0.0) ? keel::log(m) : mag_floor;
@@ -591,7 +591,7 @@ Error pitch_srh(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& 
             residual[n] = 0.0;
         }
 
-        plan.exec_real_to_complex(residual.as_ref(), full_spec.as_mut_ref());
+        KEEL_TRY(plan.exec_real_to_complex(residual.as_ref(), full_spec.as_mut_ref()));
         f64* e_row = e_spec.data() + f * nfft;
         for (usize k = 0; k < nfft; ++k) {
             e_row[k] = keel::abs(full_spec[k]);

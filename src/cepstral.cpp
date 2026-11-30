@@ -154,10 +154,10 @@ usize audio_frame_count(usize num_samples, f64 sample_rate, f64 win_sec,
     return compute_frame_geometry(num_samples, sample_rate, win_sec, overlap_sec).num_frames;
 }
 
-void slaney_mel_band_edges(MutArrayRef<f64> edges) noexcept {
+Error slaney_mel_band_edges(MutArrayRef<f64> edges) noexcept {
     const usize num_edges = edges.size();
-    if (num_edges == 0) {
-        return;
+    if (num_edges < 3) {
+        return ErrorCode::InvalidArgument;
     }
     constexpr f64 kFactor = 133.33333333333333;
     const usize lin_end = (num_edges < 13) ? num_edges : 13;
@@ -167,6 +167,7 @@ void slaney_mel_band_edges(MutArrayRef<f64> edges) noexcept {
     for (usize i = lin_end; i < num_edges; ++i) {
         edges[i] = edges[i - 1] * 1.0711703;
     }
+    return Error::ok();
 }
 
 Error slaney_mel_filterbank(f64 sample_rate, usize fft_len, ArrayRef<f64> edges,
@@ -462,7 +463,7 @@ Error mfcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutMatRef<f64> co
     hamming_periodic(win.as_mut_ref());
 
     Array<f64> edges(kNumEdges, scratch.allocator());
-    slaney_mel_band_edges(edges.as_mut_ref());
+    KEEL_TRY(slaney_mel_band_edges(edges.as_mut_ref()));
 
     Array<f64> fb(kNumBands * h, scratch.allocator());
     KEEL_TRY(slaney_mel_filterbank(sample_rate, fft_len, edges.as_ref(),
@@ -483,7 +484,7 @@ Error mfcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutMatRef<f64> co
             frame[i] = x[start + i] * win[i];
         }
 
-        plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref());
+        KEEL_TRY(plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref()));
         for (usize j = 0; j < h; ++j) {
             mag[j] = keel::abs(half_spec[j]);
         }
@@ -590,7 +591,7 @@ Error gtcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutMatRef<f64> co
             frame[i] = x[start + i] * win[i];
         }
 
-        plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref());
+        KEEL_TRY(plan.exec_rfft(frame.as_ref(), half_spec.as_mut_ref()));
         for (usize j = 0; j < h; ++j) {
             mag[j] = keel::abs(half_spec[j]);
         }

@@ -6,6 +6,7 @@
 #include "keel/md_ref.h"
 #include "keel/memory.h"
 #include "keel/ref.h"
+#include "keel/result.h"
 
 namespace keel::audio {
 
@@ -23,8 +24,10 @@ namespace keel::audio {
 [[nodiscard]] f64 erb_to_hz(f64 erb) noexcept;
 
 // ISO 532-1 (default, iso532_2 == false) and ISO 532-2 (Table 5 PCHIP + bisection).
-[[nodiscard]] f64 phon_to_sone(f64 phon, bool iso532_2 = false, Allocator* alloc = nullptr);
-[[nodiscard]] f64 sone_to_phon(f64 sone, bool iso532_2 = false, Allocator* alloc = nullptr);
+[[nodiscard]] Result<f64> phon_to_sone(f64 phon, bool iso532_2 = false,
+                                       Allocator* alloc = nullptr);
+[[nodiscard]] Result<f64> sone_to_phon(f64 sone, bool iso532_2 = false,
+                                       Allocator* alloc = nullptr);
 
 // Batch conversions (`out.size() >= in.size()`, safe on overlapping slices).
 [[nodiscard]] Error hz_to_mel(ArrayRef<f64> in, MutArrayRef<f64> out) noexcept;
@@ -46,21 +49,21 @@ namespace keel::audio {
 // Spectral Shape Descriptors (Single Spectrum Frame)
 // ============================================================================
 
-[[nodiscard]] f64 spectral_centroid(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
-[[nodiscard]] f64 spectral_spread(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
-[[nodiscard]] f64 spectral_skewness(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
-[[nodiscard]] f64 spectral_kurtosis(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
-[[nodiscard]] f64 spectral_rolloff_point(ArrayRef<f64> spectrum, ArrayRef<f64> freqs,
-                                         f64 percentile = 0.95) noexcept;
-[[nodiscard]] f64 spectral_decrease(ArrayRef<f64> spectrum) noexcept;
-[[nodiscard]] f64 spectral_slope(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
-[[nodiscard]] f64 spectral_crest(ArrayRef<f64> spectrum) noexcept;
-[[nodiscard]] f64 spectral_entropy(ArrayRef<f64> spectrum) noexcept;
-[[nodiscard]] f64 spectral_flatness(ArrayRef<f64> spectrum) noexcept;
-[[nodiscard]] f64 spectral_flux(ArrayRef<f64> current, ArrayRef<f64> previous,
-                                f64 norm_p = 2.0) noexcept;
-[[nodiscard]] f64 spectral_flux(ArrayRef<c64> current, ArrayRef<c64> previous,
-                                f64 norm_p = 2.0) noexcept;
+[[nodiscard]] Result<f64> spectral_centroid(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
+[[nodiscard]] Result<f64> spectral_spread(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
+[[nodiscard]] Result<f64> spectral_skewness(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
+[[nodiscard]] Result<f64> spectral_kurtosis(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
+[[nodiscard]] Result<f64> spectral_rolloff_point(ArrayRef<f64> spectrum, ArrayRef<f64> freqs,
+                                                 f64 percentile = 0.95) noexcept;
+[[nodiscard]] Result<f64> spectral_decrease(ArrayRef<f64> spectrum) noexcept;
+[[nodiscard]] Result<f64> spectral_slope(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept;
+[[nodiscard]] Result<f64> spectral_crest(ArrayRef<f64> spectrum) noexcept;
+[[nodiscard]] Result<f64> spectral_entropy(ArrayRef<f64> spectrum) noexcept;
+[[nodiscard]] Result<f64> spectral_flatness(ArrayRef<f64> spectrum) noexcept;
+[[nodiscard]] Result<f64> spectral_flux(ArrayRef<f64> current, ArrayRef<f64> previous,
+                                        f64 norm_p = 2.0) noexcept;
+[[nodiscard]] Result<f64> spectral_flux(ArrayRef<c64> current, ArrayRef<c64> previous,
+                                        f64 norm_p = 2.0) noexcept;
 
 // ============================================================================
 // Mel Filterbank & Regression Delta
@@ -100,8 +103,8 @@ enum class CepstralRectification : u8 {
 [[nodiscard]] usize audio_frame_count(usize num_samples, f64 sample_rate, f64 win_sec,
                                       f64 overlap_sec) noexcept;
 
-// Slaney Mel band edges (typically 42 entries: first 13 linear, remainder log-spaced).
-void slaney_mel_band_edges(MutArrayRef<f64> edges) noexcept;
+// Slaney Mel band edges (typically 42 entries: first 13 linear, remainder log-spaced; requires `edges.size() >= 3`).
+[[nodiscard]] Error slaney_mel_band_edges(MutArrayRef<f64> edges) noexcept;
 
 // Bandwidth-normalized triangular Slaney Mel filterbank on the one-sided FFT grid `H = fft_len / 2 + 1`.
 // Requires `edges.size() >= 3` and `fb` of shape `(edges.size() - 2) x H` (column-major `num_bands x H`).

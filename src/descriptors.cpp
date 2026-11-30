@@ -33,14 +33,19 @@ struct ScaleScan {
 
 } // namespace
 
-f64 spectral_centroid(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
-    const usize m = keel::min(spectrum.size(), freqs.size());
-    if (m == 0) {
-        return 0.0;
+Result<f64> spectral_centroid(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
+    if (spectrum.empty() || spectrum.size() != freqs.size()) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize m = spectrum.size();
     const ScaleScan ss = scan_abs(spectrum, m);
     if (ss.has_nan) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
+    }
+    for (usize i = 0; i < m; ++i) {
+        if (keel::is_nan(freqs[i])) {
+            return ErrorCode::InvalidArgument;
+        }
     }
     if (ss.max_abs == 0.0) {
         return 0.0;
@@ -49,24 +54,29 @@ f64 spectral_centroid(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
     f64 sum_x = 0.0;
     f64 sum_fx = 0.0;
     for (usize i = 0; i < m; ++i) {
-        if (keel::is_nan(freqs[i])) {
-            return kNaN;
-        }
         const f64 w = spectrum[i] * inv_s;
         sum_x += w;
         sum_fx += freqs[i] * w;
     }
+    if (keel::is_nan(sum_x) || keel::is_nan(sum_fx)) {
+        return ErrorCode::InvalidArgument;
+    }
     return (sum_x > 0.0) ? (sum_fx / sum_x) : 0.0;
 }
 
-f64 spectral_spread(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
-    const usize m = keel::min(spectrum.size(), freqs.size());
-    if (m == 0) {
-        return 0.0;
+Result<f64> spectral_spread(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
+    if (spectrum.empty() || spectrum.size() != freqs.size()) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize m = spectrum.size();
     const ScaleScan ss = scan_abs(spectrum, m);
     if (ss.has_nan) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
+    }
+    for (usize i = 0; i < m; ++i) {
+        if (keel::is_nan(freqs[i])) {
+            return ErrorCode::InvalidArgument;
+        }
     }
     if (ss.max_abs == 0.0) {
         return 0.0;
@@ -75,19 +85,19 @@ f64 spectral_spread(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
     f64 sum_x = 0.0;
     f64 sum_fx = 0.0;
     for (usize i = 0; i < m; ++i) {
-        if (keel::is_nan(freqs[i])) {
-            return kNaN;
-        }
         const f64 w = spectrum[i] * inv_s;
         sum_x += w;
         sum_fx += freqs[i] * w;
     }
     if (!(sum_x > 0.0)) {
-        return keel::is_nan(sum_x) ? kNaN : 0.0;
+        if (keel::is_nan(sum_x)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
     const f64 c = sum_fx / sum_x;
     if (!keel::is_finite(c)) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
 
     f64 max_df = 0.0;
@@ -101,7 +111,10 @@ f64 spectral_spread(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
         return 0.0;
     }
     if (!keel::is_finite(max_df)) {
-        return keel::is_nan(max_df) ? kNaN : kInf;
+        if (keel::is_nan(max_df)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return kInf;
     }
 
     const f64 inv_df = 1.0 / max_df;
@@ -112,19 +125,27 @@ f64 spectral_spread(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
     }
     const f64 var = sum_dx / sum_x;
     if (!(var > 0.0)) {
-        return keel::is_nan(var) ? kNaN : 0.0;
+        if (keel::is_nan(var)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
     return max_df * keel::sqrt(var);
 }
 
-f64 spectral_skewness(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
-    const usize m = keel::min(spectrum.size(), freqs.size());
-    if (m < 2) {
-        return 0.0;
+Result<f64> spectral_skewness(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
+    if (spectrum.size() < 2 || spectrum.size() != freqs.size()) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize m = spectrum.size();
     const ScaleScan ss = scan_abs(spectrum, m);
     if (ss.has_nan) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
+    }
+    for (usize i = 0; i < m; ++i) {
+        if (keel::is_nan(freqs[i])) {
+            return ErrorCode::InvalidArgument;
+        }
     }
     if (ss.max_abs == 0.0) {
         return 0.0;
@@ -133,19 +154,19 @@ f64 spectral_skewness(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
     f64 sum_x = 0.0;
     f64 sum_fx = 0.0;
     for (usize i = 0; i < m; ++i) {
-        if (keel::is_nan(freqs[i])) {
-            return kNaN;
-        }
         const f64 w = spectrum[i] * inv_s;
         sum_x += w;
         sum_fx += freqs[i] * w;
     }
     if (!(sum_x > 0.0)) {
-        return keel::is_nan(sum_x) ? kNaN : 0.0;
+        if (keel::is_nan(sum_x)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
     const f64 centroid = sum_fx / sum_x;
     if (!keel::is_finite(centroid)) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
 
     f64 max_df = 0.0;
@@ -156,7 +177,10 @@ f64 spectral_skewness(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
         }
     }
     if (!(max_df > 0.0) || !keel::is_finite(max_df)) {
-        return keel::is_nan(max_df) ? kNaN : 0.0;
+        if (keel::is_nan(max_df)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
 
     const f64 inv_df = 1.0 / max_df;
@@ -167,7 +191,10 @@ f64 spectral_skewness(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
     }
     const f64 spread2_scaled = m2 / sum_x;
     if (!(spread2_scaled > 0.0)) {
-        return keel::is_nan(spread2_scaled) ? kNaN : 0.0;
+        if (keel::is_nan(spread2_scaled)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
     const f64 inv_spread = inv_df / keel::sqrt(spread2_scaled);
 
@@ -176,17 +203,26 @@ f64 spectral_skewness(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
         const f64 u = (freqs[i] - centroid) * inv_spread;
         m3 += (u * u * u) * (spectrum[i] * inv_s);
     }
-    return m3 / sum_x;
+    const f64 res = m3 / sum_x;
+    if (keel::is_nan(res)) {
+        return ErrorCode::InvalidArgument;
+    }
+    return res;
 }
 
-f64 spectral_kurtosis(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
-    const usize m = keel::min(spectrum.size(), freqs.size());
-    if (m < 2) {
-        return 0.0;
+Result<f64> spectral_kurtosis(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
+    if (spectrum.size() < 2 || spectrum.size() != freqs.size()) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize m = spectrum.size();
     const ScaleScan ss = scan_abs(spectrum, m);
     if (ss.has_nan) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
+    }
+    for (usize i = 0; i < m; ++i) {
+        if (keel::is_nan(freqs[i])) {
+            return ErrorCode::InvalidArgument;
+        }
     }
     if (ss.max_abs == 0.0) {
         return 0.0;
@@ -195,19 +231,19 @@ f64 spectral_kurtosis(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
     f64 sum_x = 0.0;
     f64 sum_fx = 0.0;
     for (usize i = 0; i < m; ++i) {
-        if (keel::is_nan(freqs[i])) {
-            return kNaN;
-        }
         const f64 w = spectrum[i] * inv_s;
         sum_x += w;
         sum_fx += freqs[i] * w;
     }
     if (!(sum_x > 0.0)) {
-        return keel::is_nan(sum_x) ? kNaN : 0.0;
+        if (keel::is_nan(sum_x)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
     const f64 centroid = sum_fx / sum_x;
     if (!keel::is_finite(centroid)) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
 
     f64 max_df = 0.0;
@@ -218,7 +254,10 @@ f64 spectral_kurtosis(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
         }
     }
     if (!(max_df > 0.0) || !keel::is_finite(max_df)) {
-        return keel::is_nan(max_df) ? kNaN : 0.0;
+        if (keel::is_nan(max_df)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
 
     const f64 inv_df = 1.0 / max_df;
@@ -229,7 +268,10 @@ f64 spectral_kurtosis(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
     }
     const f64 spread2_scaled = m2 / sum_x;
     if (!(spread2_scaled > 0.0)) {
-        return keel::is_nan(spread2_scaled) ? kNaN : 0.0;
+        if (keel::is_nan(spread2_scaled)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
     const f64 inv_spread = inv_df / keel::sqrt(spread2_scaled);
 
@@ -239,20 +281,28 @@ f64 spectral_kurtosis(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
         const f64 u2 = u * u;
         m4 += (u2 * u2) * (spectrum[i] * inv_s);
     }
-    return m4 / sum_x;
+    const f64 res = m4 / sum_x;
+    if (keel::is_nan(res)) {
+        return ErrorCode::InvalidArgument;
+    }
+    return res;
 }
 
-f64 spectral_rolloff_point(ArrayRef<f64> spectrum, ArrayRef<f64> freqs, f64 percentile) noexcept {
-    const usize m = keel::min(spectrum.size(), freqs.size());
-    if (m == 0) {
-        return 0.0;
+Result<f64> spectral_rolloff_point(ArrayRef<f64> spectrum, ArrayRef<f64> freqs,
+                                   f64 percentile) noexcept {
+    if (spectrum.empty() || spectrum.size() != freqs.size() || !keel::is_finite(percentile) ||
+        percentile < 0.0 || percentile > 1.0) {
+        return ErrorCode::InvalidArgument;
     }
-    if (keel::is_nan(percentile)) {
-        return kNaN;
-    }
+    const usize m = spectrum.size();
     const ScaleScan ss = scan_abs(spectrum, m);
     if (ss.has_nan) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
+    }
+    for (usize i = 0; i < m; ++i) {
+        if (keel::is_nan(freqs[i])) {
+            return ErrorCode::InvalidArgument;
+        }
     }
     if (ss.max_abs == 0.0) {
         return 0.0;
@@ -263,7 +313,10 @@ f64 spectral_rolloff_point(ArrayRef<f64> spectrum, ArrayRef<f64> freqs, f64 perc
         total += spectrum[i] * inv_s;
     }
     if (!(total > 0.0)) {
-        return keel::is_nan(total) ? kNaN : 0.0;
+        if (keel::is_nan(total)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
     const f64 thresh = percentile * total;
     f64 accum = 0.0;
@@ -276,14 +329,14 @@ f64 spectral_rolloff_point(ArrayRef<f64> spectrum, ArrayRef<f64> freqs, f64 perc
     return freqs[m - 1];
 }
 
-f64 spectral_decrease(ArrayRef<f64> spectrum) noexcept {
+Result<f64> spectral_decrease(ArrayRef<f64> spectrum) noexcept {
     const usize m = spectrum.size();
     if (m < 2) {
-        return 0.0;
+        return ErrorCode::InvalidArgument;
     }
     const ScaleScan ss = scan_abs(spectrum, m);
     if (ss.has_nan) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
     if (ss.max_abs == 0.0) {
         return 0.0;
@@ -297,21 +350,21 @@ f64 spectral_decrease(ArrayRef<f64> spectrum) noexcept {
         num += (xk - x0) / as<f64>(k);
         den += xk;
     }
+    if (keel::is_nan(num) || keel::is_nan(den)) {
+        return ErrorCode::InvalidArgument;
+    }
     return (den > 0.0) ? (num / den) : 0.0;
 }
 
-f64 spectral_slope(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
-    const usize m = keel::min(spectrum.size(), freqs.size());
-    if (m < 2) {
-        return 0.0;
+Result<f64> spectral_slope(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
+    if (spectrum.size() < 2 || spectrum.size() != freqs.size()) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize m = spectrum.size();
     const ScaleScan ss = scan_abs(spectrum, m);
     const ScaleScan fs = scan_abs(freqs, m);
-    if (ss.has_nan || fs.has_nan) {
-        return kNaN;
-    }
-    if (ss.has_inf || fs.has_inf) {
-        return kNaN;
+    if (ss.has_nan || fs.has_nan || ss.has_inf || fs.has_inf) {
+        return ErrorCode::InvalidArgument;
     }
     if (ss.max_abs == 0.0 || fs.max_abs == 0.0) {
         return 0.0;
@@ -340,17 +393,21 @@ f64 spectral_slope(ArrayRef<f64> spectrum, ArrayRef<f64> freqs) noexcept {
     if (!(den > 0.0)) {
         return 0.0;
     }
-    return (num / den) * (ss.max_abs / fs.max_abs);
+    const f64 res = (num / den) * (ss.max_abs / fs.max_abs);
+    if (keel::is_nan(res)) {
+        return ErrorCode::InvalidArgument;
+    }
+    return res;
 }
 
-f64 spectral_crest(ArrayRef<f64> spectrum) noexcept {
+Result<f64> spectral_crest(ArrayRef<f64> spectrum) noexcept {
     const usize m = spectrum.size();
     if (m == 0) {
-        return 0.0;
+        return ErrorCode::InvalidArgument;
     }
     const ScaleScan ss = scan_abs(spectrum, m);
     if (ss.has_nan) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
     if (ss.max_abs == 0.0) {
         return 0.0;
@@ -366,17 +423,20 @@ f64 spectral_crest(ArrayRef<f64> spectrum) noexcept {
         sm += v;
     }
     const f64 mean = sm / as<f64>(m);
+    if (keel::is_nan(mean) || keel::is_nan(mx)) {
+        return ErrorCode::InvalidArgument;
+    }
     return (mean > 0.0) ? (mx / mean) : 0.0;
 }
 
-f64 spectral_entropy(ArrayRef<f64> spectrum) noexcept {
+Result<f64> spectral_entropy(ArrayRef<f64> spectrum) noexcept {
     const usize m = spectrum.size();
     if (m < 2) {
-        return 0.0;
+        return ErrorCode::InvalidArgument;
     }
     const ScaleScan ss = scan_abs(spectrum, m);
     if (ss.has_nan) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
     if (ss.max_abs == 0.0) {
         return 0.0;
@@ -387,7 +447,10 @@ f64 spectral_entropy(ArrayRef<f64> spectrum) noexcept {
         sm += spectrum[i] * inv_s;
     }
     if (!(sm > 0.0)) {
-        return keel::is_nan(sm) ? kNaN : 0.0;
+        if (keel::is_nan(sm)) {
+            return ErrorCode::InvalidArgument;
+        }
+        return 0.0;
     }
     f64 h = 0.0;
     for (usize i = 0; i < m; ++i) {
@@ -396,17 +459,26 @@ f64 spectral_entropy(ArrayRef<f64> spectrum) noexcept {
             h -= q * keel::log(q);
         }
     }
-    return h / keel::log(as<f64>(m));
+    const f64 res = h / keel::log(as<f64>(m));
+    if (keel::is_nan(res)) {
+        return ErrorCode::InvalidArgument;
+    }
+    return res;
 }
 
-f64 spectral_flatness(ArrayRef<f64> spectrum) noexcept {
+Result<f64> spectral_flatness(ArrayRef<f64> spectrum) noexcept {
     const usize m = spectrum.size();
     if (m == 0) {
-        return 0.0;
+        return ErrorCode::InvalidArgument;
     }
     const ScaleScan ss = scan_abs(spectrum, m);
     if (ss.has_nan) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
+    }
+    for (usize i = 0; i < m; ++i) {
+        if (spectrum[i] < 0.0) {
+            return ErrorCode::InvalidArgument;
+        }
     }
     if (ss.max_abs == 0.0) {
         return 0.0;
@@ -436,20 +508,25 @@ f64 spectral_flatness(ArrayRef<f64> spectrum) noexcept {
     }
     const f64 geom = keel::exp(sum_log / mf);
     const f64 arith = sum_x / mf;
-    return (arith > 0.0) ? (geom / arith) : 0.0;
+    const f64 res = (arith > 0.0) ? (geom / arith) : 0.0;
+    if (keel::is_nan(res)) {
+        return ErrorCode::InvalidArgument;
+    }
+    return res;
 }
 
-f64 spectral_flux(ArrayRef<f64> current, ArrayRef<f64> previous, f64 norm_p) noexcept {
-    const usize m = keel::min(current.size(), previous.size());
-    if (m == 0 || !(norm_p > 0.0)) {
-        return 0.0;
+Result<f64> spectral_flux(ArrayRef<f64> current, ArrayRef<f64> previous, f64 norm_p) noexcept {
+    if (current.empty() || current.size() != previous.size() || keel::is_nan(norm_p) ||
+        !(norm_p > 0.0)) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize m = current.size();
     f64 max_d = 0.0;
     bool has_inf = false;
     for (usize i = 0; i < m; ++i) {
         const f64 d = keel::abs(current[i] - previous[i]);
         if (keel::is_nan(d)) {
-            return kNaN;
+            return ErrorCode::InvalidArgument;
         }
         if (keel::is_inf(d)) {
             has_inf = true;
@@ -490,17 +567,18 @@ f64 spectral_flux(ArrayRef<f64> current, ArrayRef<f64> previous, f64 norm_p) noe
     return max_d * keel::pow(s, 1.0 / norm_p);
 }
 
-f64 spectral_flux(ArrayRef<c64> current, ArrayRef<c64> previous, f64 norm_p) noexcept {
-    const usize m = keel::min(current.size(), previous.size());
-    if (m == 0 || !(norm_p > 0.0)) {
-        return 0.0;
+Result<f64> spectral_flux(ArrayRef<c64> current, ArrayRef<c64> previous, f64 norm_p) noexcept {
+    if (current.empty() || current.size() != previous.size() || keel::is_nan(norm_p) ||
+        !(norm_p > 0.0)) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize m = current.size();
     f64 max_d = 0.0;
     bool has_inf = false;
     for (usize i = 0; i < m; ++i) {
         const c64 diff = current[i] - previous[i];
         if (keel::is_nan(diff.real()) || keel::is_nan(diff.imag())) {
-            return kNaN;
+            return ErrorCode::InvalidArgument;
         }
         const f64 d = keel::abs(diff);
         if (keel::is_inf(d)) {

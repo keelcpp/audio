@@ -33,20 +33,12 @@ void check_near(f64 actual, f64 expected, f64 tol, const char* expr, i32 line) {
 template <typename T>
 bool write_bin(StringRef dir, StringRef name, const T* data, usize count) {
     PathBuf path;
-    keel::path_join_into(path, dir, name);
-    auto file_res = File::open(StringRef(path.data(), path.size()), FileMode::Write);
-    if (!file_res.is_ok()) {
-        keel::eprintln("Failed to open output file: %s", path.c_str());
-        return false;
-    }
-    File f = keel::move(file_res.value());
-    if (count > 0) {
-        const auto* bytes = reinterpret_cast<const u8*>(data);
-        f.write(ArrayRef<u8>(bytes, count * sizeof(T)));
-    }
-    const Error err = f.close();
-    if (!err.is_ok()) {
-        keel::eprintln("Failed to close output file: %s", path.c_str());
+    keel::path_join_into(dir, name, path);
+    const auto* bytes = reinterpret_cast<const u8*>(data);
+    if (!keel::fs_write_file(StringRef(path.data(), path.size()),
+                             ByteRef(bytes, count * sizeof(T)))
+             .is_ok()) {
+        keel::eprintln("Failed to write output file: %s", path.c_str());
         return false;
     }
     return true;
@@ -71,30 +63,30 @@ void test_scales() {
     CHECK_NEAR(aud::hz_to_bark(kInf), 1.22 * 26.28 - 4.422, 1e-12);
     CHECK(keel::is_finite(aud::hz_to_bark(1e200)));
 
-    // NaN propagation across all scales
+    // NaN & negative rejection across scales
     CHECK(keel::is_nan(aud::hz_to_mel(kNaN)));
     CHECK(keel::is_nan(aud::mel_to_hz(kNaN)));
     CHECK(keel::is_nan(aud::hz_to_bark(kNaN)));
     CHECK(keel::is_nan(aud::bark_to_hz(kNaN)));
     CHECK(keel::is_nan(aud::hz_to_erb(kNaN)));
     CHECK(keel::is_nan(aud::erb_to_hz(kNaN)));
-    CHECK(keel::is_nan(aud::phon_to_sone(kNaN, false)));
-    CHECK(keel::is_nan(aud::phon_to_sone(kNaN, true)));
-    CHECK(keel::is_nan(aud::sone_to_phon(kNaN, false)));
-    CHECK(keel::is_nan(aud::sone_to_phon(kNaN, true)));
-    CHECK(keel::is_nan(aud::phon_to_sone(-1.0, false)));
-    CHECK(keel::is_nan(aud::phon_to_sone(-1.0, true)));
-    CHECK(keel::is_nan(aud::sone_to_phon(-1.0, false)));
-    CHECK(keel::is_nan(aud::sone_to_phon(-1.0, true)));
+    CHECK(aud::phon_to_sone(kNaN, false).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::phon_to_sone(kNaN, true).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::sone_to_phon(kNaN, false).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::sone_to_phon(kNaN, true).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::phon_to_sone(-1.0, false).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::phon_to_sone(-1.0, true).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::sone_to_phon(-1.0, false).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::sone_to_phon(-1.0, true).error().code == ErrorCode::InvalidArgument);
 
     // ISO 532-1 loudness roundtrip
-    CHECK_NEAR(aud::phon_to_sone(0.0, false), 0.0, 1e-14);
-    CHECK_NEAR(aud::sone_to_phon(0.0, false), 0.0, 1e-14);
-    CHECK_NEAR(aud::phon_to_sone(40.0, false), 1.0, 1e-14);
-    CHECK_NEAR(aud::sone_to_phon(1.0, false), 40.0, 1e-14);
-    CHECK_NEAR(aud::phon_to_sone(60.0, false), 4.0, 1e-14);
-    CHECK_NEAR(aud::sone_to_phon(aud::phon_to_sone(25.0, false), false), 25.0, 1e-12);
-    CHECK_NEAR(aud::sone_to_phon(aud::phon_to_sone(75.0, false), false), 75.0, 1e-12);
+    CHECK_NEAR(aud::phon_to_sone(0.0, false).value(), 0.0, 1e-14);
+    CHECK_NEAR(aud::sone_to_phon(0.0, false).value(), 0.0, 1e-14);
+    CHECK_NEAR(aud::phon_to_sone(40.0, false).value(), 1.0, 1e-14);
+    CHECK_NEAR(aud::sone_to_phon(1.0, false).value(), 40.0, 1e-14);
+    CHECK_NEAR(aud::phon_to_sone(60.0, false).value(), 4.0, 1e-14);
+    CHECK_NEAR(aud::sone_to_phon(aud::phon_to_sone(25.0, false).value(), false).value(), 25.0, 1e-12);
+    CHECK_NEAR(aud::sone_to_phon(aud::phon_to_sone(75.0, false).value(), false).value(), 75.0, 1e-12);
 
     // ISO 532-2 loudness roundtrip including p=0 and p > 120 / p > 144
     const f64 phons[8] = {0.0, 1.0, 20.0, 40.0, 75.0, 110.0, 130.0, 150.0};
@@ -109,8 +101,8 @@ void test_scales() {
     CHECK_NEAR(sones[3], 1.0, 1e-14);
     CHECK_NEAR(sones[6], 562.8, 1e-11);
     CHECK_NEAR(sones[7], 1013.2, 1e-11);
-    CHECK_NEAR(aud::sone_to_phon(0.0, true), 0.0, 1e-15);
-    CHECK_NEAR(aud::sone_to_phon(0.0005, true), 0.0, 1e-15);
+    CHECK_NEAR(aud::sone_to_phon(0.0, true).value(), 0.0, 1e-15);
+    CHECK_NEAR(aud::sone_to_phon(0.0005, true).value(), 0.0, 1e-15);
 
     // Overlapping slice aliasing safety in batch conversions
     f64 buf[6] = {100.0, 500.0, 1000.0, 2000.0, 4000.0, 0.0};
@@ -128,73 +120,77 @@ void test_descriptors() {
     const f64 freqs[5] = {0.0, 100.0, 200.0, 300.0, 400.0};
     // Symmetric impulse at 200 Hz
     const f64 tone[5] = {0.0, 0.0, 1.0, 0.0, 0.0};
-    CHECK_NEAR(aud::spectral_centroid(tone, freqs), 200.0, 1e-14);
-    CHECK_NEAR(aud::spectral_spread(tone, freqs), 0.0, 1e-14);
-    CHECK_NEAR(aud::spectral_rolloff_point(tone, freqs, 0.95), 200.0, 1e-14);
-    CHECK_NEAR(aud::spectral_crest(tone), 5.0, 1e-14);
-    CHECK_NEAR(aud::spectral_entropy(tone), 0.0, 1e-14);
+    CHECK_NEAR(aud::spectral_centroid(tone, freqs).value(), 200.0, 1e-14);
+    CHECK_NEAR(aud::spectral_spread(tone, freqs).value(), 0.0, 1e-14);
+    CHECK_NEAR(aud::spectral_rolloff_point(tone, freqs, 0.95).value(), 200.0, 1e-14);
+    CHECK_NEAR(aud::spectral_crest(tone).value(), 5.0, 1e-14);
+    CHECK_NEAR(aud::spectral_entropy(tone).value(), 0.0, 1e-14);
 
     // Flat spectrum
     const f64 flat[5] = {1.0, 1.0, 1.0, 1.0, 1.0};
-    CHECK_NEAR(aud::spectral_centroid(flat, freqs), 200.0, 1e-14);
-    CHECK_NEAR(aud::spectral_skewness(flat, freqs), 0.0, 1e-14);
-    CHECK_NEAR(aud::spectral_slope(flat, freqs), 0.0, 1e-14);
-    CHECK_NEAR(aud::spectral_decrease(flat), 0.0, 1e-14);
-    CHECK_NEAR(aud::spectral_crest(flat), 1.0, 1e-14);
-    CHECK_NEAR(aud::spectral_entropy(flat), 1.0, 1e-14);
-    CHECK_NEAR(aud::spectral_flatness(flat), 1.0, 1e-12);
-    CHECK(aud::spectral_kurtosis(flat, freqs) > 1.0);
+    CHECK_NEAR(aud::spectral_centroid(flat, freqs).value(), 200.0, 1e-14);
+    CHECK_NEAR(aud::spectral_skewness(flat, freqs).value(), 0.0, 1e-14);
+    CHECK_NEAR(aud::spectral_slope(flat, freqs).value(), 0.0, 1e-14);
+    CHECK_NEAR(aud::spectral_decrease(flat).value(), 0.0, 1e-14);
+    CHECK_NEAR(aud::spectral_crest(flat).value(), 1.0, 1e-14);
+    CHECK_NEAR(aud::spectral_entropy(flat).value(), 1.0, 1e-14);
+    CHECK_NEAR(aud::spectral_flatness(flat).value(), 1.0, 1e-12);
+    CHECK(aud::spectral_kurtosis(flat, freqs).value() > 1.0);
 
     // Overflow / underflow scaling immunity (1e250 spectrum & 1e100 freqs)
     const f64 huge_s[5] = {0.2e250, 1.5e250, 3.0e250, 0.8e250, 0.5e250};
     const f64 unit_s[5] = {0.2, 1.5, 3.0, 0.8, 0.5};
     const f64 huge_f[5] = {0.0, 1e100, 2e100, 3e100, 4e100};
-    CHECK_NEAR(aud::spectral_centroid(huge_s, freqs), aud::spectral_centroid(unit_s, freqs), 1e-12);
-    CHECK_NEAR(aud::spectral_spread(huge_s, freqs), aud::spectral_spread(unit_s, freqs), 1e-12);
-    CHECK_NEAR(aud::spectral_skewness(huge_s, huge_f), aud::spectral_skewness(unit_s, freqs), 1e-12);
-    CHECK_NEAR(aud::spectral_kurtosis(huge_s, huge_f), aud::spectral_kurtosis(unit_s, freqs), 1e-12);
-    CHECK_NEAR(aud::spectral_decrease(huge_s), aud::spectral_decrease(unit_s), 1e-12);
-    CHECK_NEAR(aud::spectral_crest(huge_s), aud::spectral_crest(unit_s), 1e-12);
-    CHECK_NEAR(aud::spectral_entropy(huge_s), aud::spectral_entropy(unit_s), 1e-12);
-    CHECK_NEAR(aud::spectral_flatness(huge_s), aud::spectral_flatness(unit_s), 1e-12);
-    CHECK_NEAR(aud::spectral_rolloff_point(huge_s, freqs, 0.95), aud::spectral_rolloff_point(unit_s, freqs, 0.95), 1e-12);
+    CHECK_NEAR(aud::spectral_centroid(huge_s, freqs).value(), aud::spectral_centroid(unit_s, freqs).value(), 1e-12);
+    CHECK_NEAR(aud::spectral_spread(huge_s, freqs).value(), aud::spectral_spread(unit_s, freqs).value(), 1e-12);
+    CHECK_NEAR(aud::spectral_skewness(huge_s, huge_f).value(), aud::spectral_skewness(unit_s, freqs).value(), 1e-12);
+    CHECK_NEAR(aud::spectral_kurtosis(huge_s, huge_f).value(), aud::spectral_kurtosis(unit_s, freqs).value(), 1e-12);
+    CHECK_NEAR(aud::spectral_decrease(huge_s).value(), aud::spectral_decrease(unit_s).value(), 1e-12);
+    CHECK_NEAR(aud::spectral_crest(huge_s).value(), aud::spectral_crest(unit_s).value(), 1e-12);
+    CHECK_NEAR(aud::spectral_entropy(huge_s).value(), aud::spectral_entropy(unit_s).value(), 1e-12);
+    CHECK_NEAR(aud::spectral_flatness(huge_s).value(), aud::spectral_flatness(unit_s).value(), 1e-12);
+    CHECK_NEAR(aud::spectral_rolloff_point(huge_s, freqs, 0.95).value(),
+               aud::spectral_rolloff_point(unit_s, freqs, 0.95).value(), 1e-12);
 
-    // NaN propagation
+    // NaN & length mismatch rejection
     const f64 nan_s[5] = {1.0, kNaN, 1.0, 1.0, 1.0};
-    CHECK(keel::is_nan(aud::spectral_centroid(nan_s, freqs)));
-    CHECK(keel::is_nan(aud::spectral_spread(nan_s, freqs)));
-    CHECK(keel::is_nan(aud::spectral_skewness(nan_s, freqs)));
-    CHECK(keel::is_nan(aud::spectral_kurtosis(nan_s, freqs)));
-    CHECK(keel::is_nan(aud::spectral_rolloff_point(nan_s, freqs, 0.95)));
-    CHECK(keel::is_nan(aud::spectral_rolloff_point(unit_s, freqs, kNaN)));
-    CHECK(keel::is_nan(aud::spectral_decrease(nan_s)));
-    CHECK(keel::is_nan(aud::spectral_slope(nan_s, freqs)));
-    CHECK(keel::is_nan(aud::spectral_crest(nan_s)));
-    CHECK(keel::is_nan(aud::spectral_entropy(nan_s)));
-    CHECK(keel::is_nan(aud::spectral_flatness(nan_s)));
+    const f64 short_f[3] = {0.0, 100.0, 200.0};
+    CHECK(aud::spectral_centroid(nan_s, freqs).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_spread(nan_s, freqs).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_skewness(nan_s, freqs).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_kurtosis(nan_s, freqs).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_rolloff_point(nan_s, freqs, 0.95).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_rolloff_point(unit_s, freqs, kNaN).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_decrease(nan_s).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_slope(nan_s, freqs).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_crest(nan_s).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_entropy(nan_s).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_flatness(nan_s).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_centroid(tone, short_f).error().code == ErrorCode::InvalidArgument);
 
-    // Flux (L1, L2, L_inf, overflow-safe, complex, NaN)
+    // Flux (L1, L2, L_inf, overflow-safe, complex, NaN, mismatch)
     const f64 s1[3] = {1.0, 2.0, 3.0};
     const f64 s2[3] = {4.0, 6.0, 3.0};
-    CHECK_NEAR(aud::spectral_flux(s2, s1, 2.0), 5.0, 1e-14);
-    CHECK_NEAR(aud::spectral_flux(s2, s1, 1.0), 7.0, 1e-14);
-    CHECK_NEAR(aud::spectral_flux(s2, s1, kInf), 4.0, 1e-14);
+    CHECK_NEAR(aud::spectral_flux(s2, s1, 2.0).value(), 5.0, 1e-14);
+    CHECK_NEAR(aud::spectral_flux(s2, s1, 1.0).value(), 7.0, 1e-14);
+    CHECK_NEAR(aud::spectral_flux(s2, s1, kInf).value(), 4.0, 1e-14);
     const f64 big1[2] = {0.0, 0.0};
     const f64 big2[2] = {3e200, 4e200};
-    CHECK_NEAR(aud::spectral_flux(big2, big1, 2.0), 5e200, 1e188);
-    CHECK(keel::is_nan(aud::spectral_flux(nan_s, flat, 2.0)));
+    CHECK_NEAR(aud::spectral_flux(big2, big1, 2.0).value(), 5e200, 1e188);
+    CHECK(aud::spectral_flux(nan_s, flat, 2.0).error().code == ErrorCode::InvalidArgument);
+    CHECK(aud::spectral_flux(s2, big1, 2.0).error().code == ErrorCode::InvalidArgument);
 
     const c64 c1[2] = {c64(1.0, 2.0), c64(-3.0, 4.0)};
     const c64 c2[2] = {c64(4.0, 6.0), c64(-3.0, 4.0)};
-    CHECK_NEAR(aud::spectral_flux(c2, c1, 2.0), 5.0, 1e-14);
-    CHECK_NEAR(aud::spectral_flux(c2, c1, kInf), 5.0, 1e-14);
+    CHECK_NEAR(aud::spectral_flux(c2, c1, 2.0).value(), 5.0, 1e-14);
+    CHECK_NEAR(aud::spectral_flux(c2, c1, kInf).value(), 5.0, 1e-14);
 
     // Empty and zero inputs
     const f64 zeros[5] = {0.0, 0.0, 0.0, 0.0, 0.0};
-    CHECK_NEAR(aud::spectral_centroid(zeros, freqs), 0.0, 1e-15);
-    CHECK_NEAR(aud::spectral_spread(zeros, freqs), 0.0, 1e-15);
-    CHECK_NEAR(aud::spectral_flatness(zeros), 0.0, 1e-15);
-    CHECK_NEAR(aud::spectral_centroid({}, {}), 0.0, 1e-15);
+    CHECK_NEAR(aud::spectral_centroid(zeros, freqs).value(), 0.0, 1e-15);
+    CHECK_NEAR(aud::spectral_spread(zeros, freqs).value(), 0.0, 1e-15);
+    CHECK_NEAR(aud::spectral_flatness(zeros).value(), 0.0, 1e-15);
+    CHECK(aud::spectral_centroid({}, {}).error().code == ErrorCode::InvalidArgument);
 }
 
 void test_features() {
@@ -262,7 +258,9 @@ void test_features() {
 void test_cepstral_mfcc_gtcc() {
     // Slaney band edges
     f64 edges[42]{};
-    aud::slaney_mel_band_edges(edges);
+    CHECK(aud::slaney_mel_band_edges(edges).is_ok());
+    f64 tiny_edges[2]{};
+    CHECK(aud::slaney_mel_band_edges(tiny_edges).code == ErrorCode::InvalidArgument);
     CHECK_NEAR(edges[0], 133.33333333333333, 1e-12);
     for (usize i = 1; i < 42; ++i) {
         CHECK(edges[i] > edges[i - 1]);
@@ -552,25 +550,25 @@ i32 dump_reference(StringRef dir) {
             c2[i] = c64(s2[i] * keel::cos(0.6 * x), -s2[i] * keel::sin(0.4 * x));
         }
         const f64 vals[13] = {
-            aud::spectral_centroid(s1, freqs),
-            aud::spectral_spread(s1, freqs),
-            aud::spectral_skewness(s1, freqs),
-            aud::spectral_kurtosis(s1, freqs),
-            aud::spectral_rolloff_point(s1, freqs, 0.95),
-            aud::spectral_rolloff_point(s1, freqs, 0.50),
-            aud::spectral_decrease(s1),
-            aud::spectral_slope(s1, freqs),
-            aud::spectral_crest(s1),
-            aud::spectral_entropy(s1),
-            aud::spectral_flatness(s1),
-            aud::spectral_flux(s2, s1, 2.0),
-            aud::spectral_flux(s2, s1, 1.0),
+            aud::spectral_centroid(s1, freqs).value(),
+            aud::spectral_spread(s1, freqs).value(),
+            aud::spectral_skewness(s1, freqs).value(),
+            aud::spectral_kurtosis(s1, freqs).value(),
+            aud::spectral_rolloff_point(s1, freqs, 0.95).value(),
+            aud::spectral_rolloff_point(s1, freqs, 0.50).value(),
+            aud::spectral_decrease(s1).value(),
+            aud::spectral_slope(s1, freqs).value(),
+            aud::spectral_crest(s1).value(),
+            aud::spectral_entropy(s1).value(),
+            aud::spectral_flatness(s1).value(),
+            aud::spectral_flux(s2, s1, 2.0).value(),
+            aud::spectral_flux(s2, s1, 1.0).value(),
         };
         const f64 extra[4] = {
-            aud::spectral_flux(s2, s1, kInf),
-            aud::spectral_flux(c2, c1, 2.0),
-            aud::spectral_flux(c2, c1, 1.0),
-            aud::spectral_flux(c2, c1, kInf),
+            aud::spectral_flux(s2, s1, kInf).value(),
+            aud::spectral_flux(c2, c1, 2.0).value(),
+            aud::spectral_flux(c2, c1, 1.0).value(),
+            aud::spectral_flux(c2, c1, kInf).value(),
         };
         if (!write_bin(dir, "desc_freqs.bin", freqs, M)) return 2;
         if (!write_bin(dir, "desc_s1.bin", s1, M)) return 2;
@@ -611,7 +609,7 @@ i32 dump_reference(StringRef dir) {
     // 4. Cepstral / Slaney / Gammatone / MFCC / GTCC
     {
         f64 edges[42]{};
-        aud::slaney_mel_band_edges(edges);
+        if (!aud::slaney_mel_band_edges(edges).is_ok()) return 3;
         constexpr usize NFFT = 480;
         constexpr usize H = NFFT / 2 + 1;
         Array<f64> sfb(40 * H);

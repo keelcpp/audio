@@ -119,6 +119,29 @@ Error apply_unary(ArrayRef<f64> in, MutArrayRef<f64> out, Fn fn) noexcept {
     return Error::ok();
 }
 
+[[nodiscard]] f64 phon_to_sone_532_1(f64 phon) noexcept {
+    if (phon < 40.0) {
+        return keel::pow(phon / 40.0, 1.0 / 0.35);
+    }
+    return keel::pow(2.0, phon / 10.0 - 4.0);
+}
+
+[[nodiscard]] f64 sone_to_phon_532_1(f64 sone) noexcept {
+    if (sone < 1.0) {
+        return 40.0 * keel::pow(sone, 0.35);
+    }
+    return 40.0 + 10.0 * keel::log2(sone);
+}
+
+[[nodiscard]] bool all_nonneg_not_nan(ArrayRef<f64> in) noexcept {
+    for (usize i = 0; i < in.size(); ++i) {
+        if (keel::is_nan(in[i]) || in[i] < 0.0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 f64 hz_to_mel(f64 hz) noexcept {
@@ -168,35 +191,29 @@ f64 erb_to_hz(f64 erb) noexcept {
     return keel::expm1(erb / kErbScaleLn) / 0.004368;
 }
 
-f64 phon_to_sone(f64 phon, bool iso532_2, Allocator* alloc) {
+Result<f64> phon_to_sone(f64 phon, bool iso532_2, Allocator* alloc) {
     if (keel::is_nan(phon) || phon < 0.0) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
     if (!iso532_2) {
-        if (phon < 40.0) {
-            return keel::pow(phon / 40.0, 1.0 / 0.35);
-        }
-        return keel::pow(2.0, phon / 10.0 - 4.0);
+        return phon_to_sone_532_1(phon);
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    (void)keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
-                                       MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc);
+    KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+                                          MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
     return eval_phon2sone_532_2(phon, MatRef<f64>(coefs_s2p, kTab5Pieces, 4));
 }
 
-f64 sone_to_phon(f64 sone, bool iso532_2, Allocator* alloc) {
+Result<f64> sone_to_phon(f64 sone, bool iso532_2, Allocator* alloc) {
     if (keel::is_nan(sone) || sone < 0.0) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
     if (!iso532_2) {
-        if (sone < 1.0) {
-            return 40.0 * keel::pow(sone, 0.35);
-        }
-        return 40.0 + 10.0 * keel::log2(sone);
+        return sone_to_phon_532_1(sone);
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    (void)keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
-                                       MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc);
+    KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+                                          MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
     return eval_sone2phon_532_2(sone, MatRef<f64>(coefs_s2p, kTab5Pieces, 4));
 }
 
@@ -229,11 +246,11 @@ Error phon_to_sone(ArrayRef<f64> in, MutArrayRef<f64> out, Allocator* alloc) {
 }
 
 Error phon_to_sone(ArrayRef<f64> in, bool iso532_2, MutArrayRef<f64> out, Allocator* alloc) {
-    if (out.size() < in.size()) {
+    if (out.size() < in.size() || !all_nonneg_not_nan(in)) {
         return ErrorCode::InvalidArgument;
     }
     if (!iso532_2) {
-        return apply_unary(in, out, [](f64 v) noexcept { return phon_to_sone(v, false, nullptr); });
+        return apply_unary(in, out, [](f64 v) noexcept { return phon_to_sone_532_1(v); });
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
     KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
@@ -248,11 +265,11 @@ Error sone_to_phon(ArrayRef<f64> in, MutArrayRef<f64> out, Allocator* alloc) {
 }
 
 Error sone_to_phon(ArrayRef<f64> in, bool iso532_2, MutArrayRef<f64> out, Allocator* alloc) {
-    if (out.size() < in.size()) {
+    if (out.size() < in.size() || !all_nonneg_not_nan(in)) {
         return ErrorCode::InvalidArgument;
     }
     if (!iso532_2) {
-        return apply_unary(in, out, [](f64 v) noexcept { return sone_to_phon(v, false, nullptr); });
+        return apply_unary(in, out, [](f64 v) noexcept { return sone_to_phon_532_1(v); });
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
     KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
