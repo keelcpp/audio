@@ -53,7 +53,7 @@ constexpr f64 kErbScaleLn = 1000.0 / (24.673 * 4.368);
     }
     const f64 q[1] = {s};
     f64 y[1] = {0.0};
-    (void)keel::interp::ppval(kTab5Sone, coefs_s2p, q, y);
+    KEEL_ASSERT(keel::interp::ppval(kTab5Sone, coefs_s2p, q, y).is_ok());
     return (y[0] < 0.0) ? 0.0 : y[0];
 }
 
