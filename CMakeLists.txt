@@ -18,7 +18,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        4045dc6a01ab71cb4dc6aefc431bf77120e84de5
+        GIT_TAG        88be20a220cc77d29546d46054f70377ac2e0713
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -41,7 +41,7 @@ if(NOT TARGET keel::interp)
     FetchContent_Declare(
         keel_interp
         GIT_REPOSITORY https://github.com/keelcpp/interp.git
-        GIT_TAG        57e6b079cd5cbce88348f2d9a28963d4f685e9f0
+        GIT_TAG        b78fb7a08511f0f591249d366df1defe6f24a68c
     )
     FetchContent_MakeAvailable(keel_interp)
 endif()
@@ -61,7 +61,7 @@ if(NOT TARGET keel::fft)
     FetchContent_Declare(
         keel_fft
         GIT_REPOSITORY https://github.com/keelcpp/fft.git
-        GIT_TAG        c296a0f88f8de570666275effb04142f610e4130
+        GIT_TAG        5bf64a8e06b122679540cff0bda0a471c282141f
     )
     FetchContent_MakeAvailable(keel_fft)
 endif()
