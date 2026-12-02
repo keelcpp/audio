@@ -1,9 +1,11 @@
-#include "keel/audio.h"
+#include "stem/audio.h"
 
-#include "keel/interp.h"
 #include "keel/math.h"
+#include "stem/interp.h"
 
-namespace keel::audio {
+using namespace keel;
+
+namespace stem::audio {
 
 namespace {
 
@@ -53,7 +55,7 @@ constexpr f64 kErbScaleLn = 1000.0 / (24.673 * 4.368);
     }
     const f64 q[1] = {s};
     f64 y[1] = {0.0};
-    KEEL_ASSERT(keel::interp::ppval(kTab5Sone, coefs_s2p, q, y).is_ok());
+    KEEL_ASSERT(stem::interp::ppval(kTab5Sone, coefs_s2p, q, y).is_ok());
     return (y[0] < 0.0) ? 0.0 : y[0];
 }
 
@@ -199,7 +201,7 @@ Result<f64> phon_to_sone(f64 phon, bool iso532_2, Allocator* alloc) {
         return phon_to_sone_532_1(phon);
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+    KEEL_TRY(stem::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
                                           MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
     return eval_phon2sone_532_2(phon, MatRef<f64>(coefs_s2p, kTab5Pieces, 4));
 }
@@ -212,7 +214,7 @@ Result<f64> sone_to_phon(f64 sone, bool iso532_2, Allocator* alloc) {
         return sone_to_phon_532_1(sone);
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+    KEEL_TRY(stem::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
                                           MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
     return eval_sone2phon_532_2(sone, MatRef<f64>(coefs_s2p, kTab5Pieces, 4));
 }
@@ -253,7 +255,7 @@ Error phon_to_sone(ArrayRef<f64> in, bool iso532_2, MutArrayRef<f64> out, Alloca
         return apply_unary(in, out, [](f64 v) noexcept { return phon_to_sone_532_1(v); });
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+    KEEL_TRY(stem::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
                                           MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
     const MatRef<f64> coefs_ref(coefs_s2p, kTab5Pieces, 4);
     return apply_unary(in, out,
@@ -272,11 +274,11 @@ Error sone_to_phon(ArrayRef<f64> in, bool iso532_2, MutArrayRef<f64> out, Alloca
         return apply_unary(in, out, [](f64 v) noexcept { return sone_to_phon_532_1(v); });
     }
     f64 coefs_s2p[kTab5Pieces * 4]{};
-    KEEL_TRY(keel::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+    KEEL_TRY(stem::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
                                           MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
     const MatRef<f64> coefs_ref(coefs_s2p, kTab5Pieces, 4);
     return apply_unary(in, out,
                        [coefs_ref](f64 v) noexcept { return eval_sone2phon_532_2(v, coefs_ref); });
 }
 
-} // namespace keel::audio
+} // namespace stem::audio

@@ -8,7 +8,20 @@
 #include "keel/ref.h"
 #include "keel/result.h"
 
-namespace keel::audio {
+namespace stem::audio {
+
+using keel::Allocator;
+using keel::ArrayRef;
+using keel::c64;
+using keel::Error;
+using keel::f32;
+using keel::f64;
+using keel::MatRef;
+using keel::MutArrayRef;
+using keel::MutMatRef;
+using keel::Result;
+using keel::u8;
+using keel::usize;
 
 // ============================================================================
 // Perceptual Frequency & Loudness Scales
@@ -181,4 +194,4 @@ struct PitchOptions {
 [[nodiscard]] Error harmonic_ratio(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> hr_out,
                                    Allocator* alloc = nullptr);
 
-} // namespace keel::audio
+} // namespace stem::audio

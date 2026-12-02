@@ -1,6 +1,6 @@
-# keel::audio
+# stem::audio
 
-Zero-STL C++20 audio DSP & acoustic feature extraction kernels built on [`keel`](https://github.com/keelcpp/keel), [`keel::interp`](https://github.com/keelcpp/interp), and [`keel::fft`](https://github.com/keelcpp/fft).
+Zero-STL C++20 audio DSP & acoustic feature extraction kernels built on [`keel`](https://github.com/keelcpp/keel), [`stem::interp`](https://github.com/stemcpp/interp), and [`keel::fft`](https://github.com/keelcpp/fft).
 
 > Note: Audio file codecs (WAV, FLAC, MP3, AIFF, AU, MIDI) live in [`keelcpp/audiofile`](https://github.com/keelcpp/audiofile).
 

@@ -1,4 +1,4 @@
-#include "keel/audio.h"
+#include <stem/audio.h>
 
 #include "keel/array.h"
 #include "keel/format.h"
@@ -9,7 +9,7 @@
 namespace {
 
 using namespace keel;
-namespace aud = keel::audio;
+namespace aud = stem::audio;
 
 i32 g_failures = 0;
 
@@ -744,7 +744,7 @@ int main(int argc, char** argv) {
     test_pitch_and_harmonic_ratio();
 
     if (g_failures == 0) {
-        keel::println("ALL keel::audio TESTS PASSED");
+        keel::println("ALL stem::audio TESTS PASSED");
         return 0;
     }
     keel::eprintln("TOTAL FAILURES: %d", g_failures);

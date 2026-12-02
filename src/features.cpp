@@ -1,10 +1,12 @@
-#include "keel/audio.h"
+#include "stem/audio.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
 #include "keel/math.h"
 
-namespace keel::audio {
+using namespace keel;
+
+namespace stem::audio {
 
 void hamming_periodic(MutArrayRef<f64> out) noexcept {
     const usize n = out.size();
@@ -155,4 +157,4 @@ Error audio_delta(ArrayRef<f64> x, usize window_length, ArrayRef<f64> zi, MutArr
     return Error::ok();
 }
 
-} // namespace keel::audio
+} // namespace stem::audio

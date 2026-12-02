@@ -1,4 +1,4 @@
-#include "keel/audio.h"
+#include "stem/audio.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
@@ -6,7 +6,9 @@
 #include "keel/fft.h"
 #include "keel/math.h"
 
-namespace keel::audio {
+using namespace keel;
+
+namespace stem::audio {
 
 namespace {
 
@@ -638,4 +640,4 @@ Error gtcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutMatRef<f64> co
                           delta, delta_delta, scratch.allocator());
 }
 
-} // namespace keel::audio
+} // namespace stem::audio

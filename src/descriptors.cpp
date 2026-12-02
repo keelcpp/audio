@@ -1,8 +1,10 @@
-#include "keel/audio.h"
+#include "stem/audio.h"
 
 #include "keel/math.h"
 
-namespace keel::audio {
+using namespace keel;
+
+namespace stem::audio {
 
 namespace {
 
@@ -620,4 +622,4 @@ Result<f64> spectral_flux(ArrayRef<c64> current, ArrayRef<c64> previous, f64 nor
     return max_d * keel::pow(s, 1.0 / norm_p);
 }
 
-} // namespace keel::audio
+} // namespace stem::audio

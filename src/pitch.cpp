@@ -1,4 +1,4 @@
-#include "keel/audio.h"
+#include "stem/audio.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
@@ -6,7 +6,9 @@
 #include "keel/fft.h"
 #include "keel/math.h"
 
-namespace keel::audio {
+using namespace keel;
+
+namespace stem::audio {
 
 namespace {
 
@@ -787,4 +789,4 @@ Error harmonic_ratio(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> hr_out, 
     return Error::ok();
 }
 
-} // namespace keel::audio
+} // namespace stem::audio
