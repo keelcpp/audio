@@ -223,7 +223,7 @@ Error pitch_ncf(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& 
             }
         }
 
-        f64 lag = as<f64>(best_lag);
+        f64 shift = 0.0;
         if (best_lag > min_lag && best_lag < max_lag) {
             const f64 a =
                 r_buf[best_lag - 1] /
@@ -234,12 +234,12 @@ Error pitch_ncf(ArrayRef<f64> x, f64 fs, f64 min_f, f64 max_f, const FrameSpec& 
                 (sqrt_total * keel::sqrt(keel::max(0.0, p_buf[best_lag + 1])) + 1e-300);
             const f64 denom = 2.0 * (2.0 * b - c - a);
             if (denom > 1e-12) {
-                f64 shift = -(a - c) / denom;
+                shift = -(a - c) / denom;
                 if (shift < -0.5) shift = -0.5;
                 if (shift > 0.5) shift = 0.5;
-                lag = as<f64>(best_lag) + shift;
             }
         }
+        const f64 lag = as<f64>(best_lag) + shift;
         f0_out[f] = (lag > 0.0) ? (fs / lag) : 0.0;
     }
     return Error::ok();
@@ -785,6 +785,55 @@ Error harmonic_ratio(ArrayRef<f64> x, f64 sample_rate, MutArrayRef<f64> hr_out, 
         if (refined < 0.0) refined = 0.0;
         if (refined > 1.0) refined = 1.0;
         hr_out[f] = refined;
+    }
+    return Error::ok();
+}
+
+Error pitch(ArrayRef<f32> x, f32 sample_rate, MutArrayRef<f32> f0_out, Allocator* alloc) {
+    return pitch(x, sample_rate, PitchOptions{}, f0_out, alloc);
+}
+
+Error pitch(ArrayRef<f32> x, f32 sample_rate, const PitchOptions& opts, MutArrayRef<f32> f0_out,
+            Allocator* alloc) {
+    if (!(sample_rate > 0.0f) || !keel::is_finite(sample_rate)) {
+        return ErrorCode::InvalidArgument;
+    }
+    const FrameSpec sp = make_frame_spec(x.size(), as<f64>(sample_rate), 0.052, 0.042);
+    if (f0_out.size() < sp.num_frames) {
+        return ErrorCode::InvalidArgument;
+    }
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<f64> x64(x.size(), scratch.allocator());
+    for (usize i = 0; i < x.size(); ++i) {
+        x64[i] = as<f64>(x[i]);
+    }
+    Array<f64> f0_64(sp.num_frames, scratch.allocator());
+    KEEL_TRY(pitch(x64.as_ref(), as<f64>(sample_rate), opts, f0_64.as_mut_ref(),
+                   scratch.allocator()));
+    for (usize i = 0; i < sp.num_frames; ++i) {
+        f0_out[i] = as<f32>(f0_64[i]);
+    }
+    return Error::ok();
+}
+
+Error harmonic_ratio(ArrayRef<f32> x, f32 sample_rate, MutArrayRef<f32> hr_out, Allocator* alloc) {
+    if (!(sample_rate > 0.0f) || !keel::is_finite(sample_rate)) {
+        return ErrorCode::InvalidArgument;
+    }
+    const FrameSpec sp = make_frame_spec(x.size(), as<f64>(sample_rate), 0.03, 0.02);
+    if (hr_out.size() < sp.num_frames) {
+        return ErrorCode::InvalidArgument;
+    }
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<f64> x64(x.size(), scratch.allocator());
+    for (usize i = 0; i < x.size(); ++i) {
+        x64[i] = as<f64>(x[i]);
+    }
+    Array<f64> hr_64(sp.num_frames, scratch.allocator());
+    KEEL_TRY(harmonic_ratio(x64.as_ref(), as<f64>(sample_rate), hr_64.as_mut_ref(),
+                            scratch.allocator()));
+    for (usize i = 0; i < sp.num_frames; ++i) {
+        hr_out[i] = as<f32>(hr_64[i]);
     }
     return Error::ok();
 }

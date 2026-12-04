@@ -21,7 +21,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        4d7151744f7963edfaf5bb50a701efac344f769e
+        GIT_TAG        c9930aa5887865c84c64091fdee76207a967f14b
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -69,7 +69,7 @@ if(NOT TARGET keel::fft)
     FetchContent_Declare(
         keel_fft
         GIT_REPOSITORY https://github.com/keelcpp/fft.git
-        GIT_TAG        7aca1a7fea7475ba3602c62f9b819794be8586c2
+        GIT_TAG        b0717f8e72b955f9b1a5005278e88e96e6145743
     )
     FetchContent_MakeAvailable(keel_fft)
 endif()
@@ -80,6 +80,9 @@ add_library(stem_audio STATIC
     src/features.cpp
     src/cepstral.cpp
     src/pitch.cpp
+    src/units_layouts.cpp
+    src/weighting.cpp
+    src/loudness.cpp
 )
 add_library(stem::audio ALIAS stem_audio)
 

@@ -1,5 +1,7 @@
 #include "stem/audio.h"
 
+#include "keel/arena.h"
+#include "keel/array.h"
 #include "keel/math.h"
 
 using namespace keel;
@@ -621,5 +623,130 @@ Result<f64> spectral_flux(ArrayRef<c64> current, ArrayRef<c64> previous, f64 nor
     }
     return max_d * keel::pow(s, 1.0 / norm_p);
 }
+
+namespace {
+
+template <typename Fn>
+Result<f32> lift_spec_freq_f32(ArrayRef<f32> spectrum, ArrayRef<f32> freqs, Fn fn) noexcept {
+    if (spectrum.empty() || spectrum.size() != freqs.size()) {
+        return ErrorCode::InvalidArgument;
+    }
+    const usize n = spectrum.size();
+    ArenaTemp scratch = keel::get_scratch();
+    Array<f64> sp64(n, scratch.allocator());
+    Array<f64> fr64(n, scratch.allocator());
+    for (usize i = 0; i < n; ++i) {
+        sp64[i] = as<f64>(spectrum[i]);
+        fr64[i] = as<f64>(freqs[i]);
+    }
+    KEEL_TRY_ASSIGN(const f64 r, fn(sp64.as_ref(), fr64.as_ref()));
+    return as<f32>(r);
+}
+
+template <typename Fn>
+Result<f32> lift_spec_only_f32(ArrayRef<f32> spectrum, Fn fn) noexcept {
+    if (spectrum.empty()) {
+        return ErrorCode::InvalidArgument;
+    }
+    const usize n = spectrum.size();
+    ArenaTemp scratch = keel::get_scratch();
+    Array<f64> sp64(n, scratch.allocator());
+    for (usize i = 0; i < n; ++i) {
+        sp64[i] = as<f64>(spectrum[i]);
+    }
+    KEEL_TRY_ASSIGN(const f64 r, fn(sp64.as_ref()));
+    return as<f32>(r);
+}
+
+} // namespace
+
+namespace detail {
+
+Result<f32> spectral_centroid_f32(ArrayRef<f32> spectrum, ArrayRef<f32> freqs) noexcept {
+    return lift_spec_freq_f32(spectrum, freqs,
+                              [](ArrayRef<f64> s, ArrayRef<f64> f) noexcept {
+                                  return spectral_centroid(s, f);
+                              });
+}
+
+Result<f32> spectral_spread_f32(ArrayRef<f32> spectrum, ArrayRef<f32> freqs) noexcept {
+    return lift_spec_freq_f32(spectrum, freqs,
+                              [](ArrayRef<f64> s, ArrayRef<f64> f) noexcept {
+                                  return spectral_spread(s, f);
+                              });
+}
+
+Result<f32> spectral_skewness_f32(ArrayRef<f32> spectrum, ArrayRef<f32> freqs) noexcept {
+    return lift_spec_freq_f32(spectrum, freqs,
+                              [](ArrayRef<f64> s, ArrayRef<f64> f) noexcept {
+                                  return spectral_skewness(s, f);
+                              });
+}
+
+Result<f32> spectral_kurtosis_f32(ArrayRef<f32> spectrum, ArrayRef<f32> freqs) noexcept {
+    return lift_spec_freq_f32(spectrum, freqs,
+                              [](ArrayRef<f64> s, ArrayRef<f64> f) noexcept {
+                                  return spectral_kurtosis(s, f);
+                              });
+}
+
+Result<f32> spectral_rolloff_point_f32(ArrayRef<f32> spectrum, ArrayRef<f32> freqs,
+                                       f32 percentile) noexcept {
+    return lift_spec_freq_f32(spectrum, freqs,
+                              [percentile](ArrayRef<f64> s, ArrayRef<f64> f) noexcept {
+                                  return spectral_rolloff_point(s, f, as<f64>(percentile));
+                              });
+}
+
+Result<f32> spectral_decrease_f32(ArrayRef<f32> spectrum) noexcept {
+    return lift_spec_only_f32(spectrum,
+                              [](ArrayRef<f64> s) noexcept { return spectral_decrease(s); });
+}
+
+Result<f32> spectral_slope_f32(ArrayRef<f32> spectrum, ArrayRef<f32> freqs) noexcept {
+    return lift_spec_freq_f32(spectrum, freqs,
+                              [](ArrayRef<f64> s, ArrayRef<f64> f) noexcept {
+                                  return spectral_slope(s, f);
+                              });
+}
+
+Result<f32> spectral_crest_f32(ArrayRef<f32> spectrum) noexcept {
+    return lift_spec_only_f32(spectrum, [](ArrayRef<f64> s) noexcept { return spectral_crest(s); });
+}
+
+Result<f32> spectral_entropy_f32(ArrayRef<f32> spectrum) noexcept {
+    return lift_spec_only_f32(spectrum,
+                              [](ArrayRef<f64> s) noexcept { return spectral_entropy(s); });
+}
+
+Result<f32> spectral_flatness_f32(ArrayRef<f32> spectrum) noexcept {
+    return lift_spec_only_f32(spectrum,
+                              [](ArrayRef<f64> s) noexcept { return spectral_flatness(s); });
+}
+
+Result<f32> spectral_flux_f32(ArrayRef<f32> current, ArrayRef<f32> previous, f32 norm_p) noexcept {
+    return lift_spec_freq_f32(current, previous,
+                              [norm_p](ArrayRef<f64> c, ArrayRef<f64> p) noexcept {
+                                  return spectral_flux(c, p, as<f64>(norm_p));
+                              });
+}
+
+Result<f32> spectral_flux_c32(ArrayRef<c32> current, ArrayRef<c32> previous, f32 norm_p) noexcept {
+    if (current.empty() || current.size() != previous.size()) {
+        return ErrorCode::InvalidArgument;
+    }
+    const usize n = current.size();
+    ArenaTemp scratch = keel::get_scratch();
+    Array<c64> c64_cur(n, scratch.allocator());
+    Array<c64> c64_prv(n, scratch.allocator());
+    for (usize i = 0; i < n; ++i) {
+        c64_cur[i] = c64(as<f64>(current[i].re), as<f64>(current[i].im));
+        c64_prv[i] = c64(as<f64>(previous[i].re), as<f64>(previous[i].im));
+    }
+    KEEL_TRY_ASSIGN(const f64 r, spectral_flux(c64_cur.as_ref(), c64_prv.as_ref(), as<f64>(norm_p)));
+    return as<f32>(r);
+}
+
+} // namespace detail
 
 } // namespace stem::audio

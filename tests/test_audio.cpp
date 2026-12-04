@@ -499,6 +499,293 @@ void test_pitch_and_harmonic_ratio() {
     }
 }
 
+void test_units_layouts_and_mixdown() {
+    // dB <-> linear amplitude & power round-trips
+    CHECK_NEAR(aud::amp_to_db(1.0), 0.0, 1e-13);
+    CHECK_NEAR(aud::amp_to_db(0.5), -6.020599913279624, 1e-12);
+    CHECK_NEAR(aud::amp_to_db(0.0, -120.0), -120.0, 1e-13);
+    CHECK_NEAR(aud::db_to_amp(-20.0), 0.1, 1e-14);
+    CHECK_NEAR(aud::power_to_db(100.0), 20.0, 1e-12);
+    CHECK_NEAR(aud::db_to_power(30.0), 1000.0, 1e-10);
+
+    CHECK_NEAR(as<f64>(aud::amp_to_db(1.0f)), 0.0, 1e-6);
+    CHECK_NEAR(as<f64>(aud::db_to_amp(-6.0f)), as<f64>(keel::pow(10.0, -0.3)), 1e-6);
+
+    // MIDI <-> Hz
+    CHECK_NEAR(aud::hz_to_midi(440.0), 69.0, 1e-13);
+    CHECK_NEAR(aud::midi_to_hz(69.0), 440.0, 1e-12);
+    CHECK_NEAR(aud::midi_to_hz(60.0), 261.6255653005986, 1e-10);
+    CHECK_NEAR(as<f64>(aud::hz_to_midi(880.0f)), 81.0, 1e-5);
+    CHECK(keel::is_nan(aud::hz_to_midi(0.0)));
+
+    // Overlapping batch slice safety
+    f64 buf[5] = {0.0, 0.1, 1.0, 10.0, 0.0};
+    CHECK(aud::amp_to_db(ArrayRef<f64>(buf, 4), MutArrayRef<f64>(buf + 1, 4), -100.0).is_ok());
+    CHECK_NEAR(buf[1], -100.0, 1e-12);
+    CHECK_NEAR(buf[2], -20.0, 1e-12);
+    CHECK_NEAR(buf[3], 0.0, 1e-12);
+    CHECK_NEAR(buf[4], 20.0, 1e-12);
+
+    // Mid-Side round-trip (out-of-place and in-place)
+    f32 l[4] = {1.0f, 0.5f, -0.25f, 0.8f};
+    f32 r[4] = {0.2f, -0.5f, 0.75f, 0.8f};
+    f32 m[4]{}, s[4]{}, l2[4]{}, r2[4]{};
+    CHECK(aud::lr_to_ms(l, r, m, s).is_ok());
+    CHECK(aud::ms_to_lr(m, s, l2, r2).is_ok());
+    for (usize i = 0; i < 4; ++i) {
+        CHECK_NEAR(as<f64>(l2[i]), as<f64>(l[i]), 1e-6);
+        CHECK_NEAR(as<f64>(r2[i]), as<f64>(r[i]), 1e-6);
+    }
+
+    // 5.1 surround roles & ITU-R BS.775 stereo mixdown (LFE must be excluded!)
+    CHECK(aud::arrangement_channel_count(aud::ChannelArrangement::Surround51) == 6u);
+    CHECK(aud::arrangement_channel_count(aud::ChannelArrangement::Atmos714) == 12u);
+    aud::SpeakerRole roles51[6]{};
+    CHECK(aud::arrangement_roles(aud::ChannelArrangement::Surround51, roles51).is_ok());
+    CHECK_NEAR(aud::speaker_bs1770_weight(roles51[0]), 1.0, 1e-15);  // L
+    CHECK_NEAR(aud::speaker_bs1770_weight(roles51[3]), 0.0, 1e-15);  // LFE
+    CHECK_NEAR(aud::speaker_bs1770_weight(roles51[4]), 1.41, 1e-15); // Ls
+
+    const f64 frame51[6] = {0.2, 0.4, 1.0, 99.0 /*LFE*/, 0.6, 0.8};
+    f64 stereo_out[2]{};
+    CHECK(aud::mixdown_interleaved_to_stereo(frame51, aud::ChannelArrangement::Surround51, stereo_out).is_ok());
+    CHECK_NEAR(stereo_out[0], 0.2 + keel::kInvSqrt2 * (1.0 + 0.6), 1e-12);
+    CHECK_NEAR(stereo_out[1], 0.4 + keel::kInvSqrt2 * (1.0 + 0.8), 1e-12);
+
+    // Planar mixdown_to_stereo (f64 & f32) including Atmos 7.1.4 (12 ch)
+    f32 atmos_ch[12][4]{};
+    ArrayRef<f32> atmos_refs[12];
+    for (usize c = 0; c < 12; ++c) {
+        for (usize i = 0; i < 4; ++i) {
+            atmos_ch[c][i] = (c == 3u) ? 50.0f /*LFE*/ : 0.25f;
+        }
+        atmos_refs[c] = ArrayRef<f32>(atmos_ch[c], 4);
+    }
+    aud::SpeakerRole atmos_roles[12]{};
+    CHECK(aud::arrangement_roles(aud::ChannelArrangement::Atmos714, atmos_roles).is_ok());
+    f32 pl_l[4]{}, pl_r[4]{};
+    CHECK(aud::mixdown_to_stereo(ArrayRef<ArrayRef<f32>>(atmos_refs, 12), atmos_roles, pl_l, pl_r).is_ok());
+    CHECK(pl_l[0] > 0.5f && pl_l[0] < 2.0f);
+    CHECK_NEAR(as<f64>(pl_l[0]), as<f64>(pl_r[0]), 1e-6);
+}
+
+void test_weighting_and_ebu_r128() {
+    // 1. IEC 61672-1 analytical A/B/C/Z weighting reference values
+    CHECK_NEAR(aud::weighting_gain_db(aud::WeightingCurve::A, 1000.0).value(), 0.0, 1e-12);
+    CHECK_NEAR(aud::weighting_gain_db(aud::WeightingCurve::B, 1000.0).value(), 0.0, 1e-12);
+    CHECK_NEAR(aud::weighting_gain_db(aud::WeightingCurve::C, 1000.0).value(), 0.0, 1e-12);
+    CHECK_NEAR(aud::weighting_gain_db(aud::WeightingCurve::Z, 50.0).value(), 0.0, 1e-12);
+    // IEC 61672-1 Table 3 nominal A-weighting: -19.1 dB @ 100 Hz, +1.0 dB @ 4000 Hz; C-weighting: -3.0 dB @ 31.5 Hz
+    CHECK_NEAR(aud::weighting_gain_db(aud::WeightingCurve::A, 100.0).value(), -19.14, 0.05);
+    CHECK_NEAR(aud::weighting_gain_db(aud::WeightingCurve::A, 4000.0).value(), 0.96, 0.05);
+    CHECK_NEAR(aud::weighting_gain_db(aud::WeightingCurve::C, 31.5).value(), -3.01, 0.05);
+
+    // 2. Time-domain IIR A-weighting steady-state sine response at 48 kHz matches analytical curve
+    constexpr f64 kFs = 48000.0;
+    constexpr usize kN = 24000;
+    const f64 test_freqs[3] = {100.0, 1000.0, 4000.0};
+    for (usize fi = 0; fi < 3; ++fi) {
+        const f64 f0 = test_freqs[fi];
+        Array<f64> x(kN), y(kN);
+        for (usize n = 0; n < kN; ++n) {
+            x[n] = keel::sin(kTau * f0 * as<f64>(n) / kFs);
+        }
+        CHECK(aud::apply_weighting(aud::WeightingCurve::A, kFs, x, y).is_ok());
+        // Measure steady-state peak over second half
+        f64 peak = 0.0;
+        for (usize n = kN / 2; n < kN; ++n) {
+            const f64 ay = keel::abs(y[n]);
+            if (ay > peak) peak = ay;
+        }
+        const f64 meas_db = aud::amp_to_db(peak);
+        const f64 expect_db = aud::weighting_gain_db(aud::WeightingCurve::A, f0).value();
+        CHECK_NEAR(meas_db, expect_db, 0.25);
+    }
+
+    // 3. EBU Tech 3341 Test 1 & 2: 1000 Hz stereo sine at -23.0 dBFS => -23.0 LUFS (+/- 0.1 LU)
+    {
+        constexpr usize kFrames = 48000 * 4; // 4 seconds (covers Momentary, Short-Term, Integrated)
+        const f64 amp = aud::db_to_amp(-23.0);
+        Array<f64> st_inter(kFrames * 2u);
+        for (usize n = 0; n < kFrames; ++n) {
+            const f64 s = amp * keel::sin(kTau * 997.0 * as<f64>(n) / kFs);
+            st_inter[n * 2u + 0u] = s;
+            st_inter[n * 2u + 1u] = s;
+        }
+        auto lr_res = aud::measure_loudness_interleaved(st_inter, 2u, kFs, aud::ChannelArrangement::Stereo);
+        CHECK(lr_res.is_ok());
+        const aud::LoudnessResult& r = lr_res.value();
+        CHECK_NEAR(r.integrated_lufs, -23.0, 0.1);
+        CHECK_NEAR(r.momentary_lufs, -23.0, 0.1);
+        CHECK_NEAR(r.short_term_lufs, -23.0, 0.1);
+        CHECK_NEAR(r.loudness_range_lu, 0.0, 0.15);
+
+        // Arbitrary small chunking (17 frames/call) must match one-shot measurement!
+        auto m_res = aud::EbuR128Meter::create(kFs, 2u, aud::ChannelArrangement::Stereo);
+        CHECK(m_res.is_ok());
+        aud::EbuR128Meter meter = keel::move(m_res.value());
+        usize pos = 0;
+        while (pos < kFrames) {
+            const usize rem = kFrames - pos;
+            const usize ch_frames = (rem < 17u) ? rem : usize{17};
+            CHECK(meter.process_interleaved(st_inter.as_ref().slice(pos * 2u, ch_frames * 2u)).is_ok());
+            pos += ch_frames;
+        }
+        const aud::LoudnessResult r_chunk = meter.snapshot();
+        CHECK_NEAR(r_chunk.integrated_lufs, r.integrated_lufs, 1e-12);
+        CHECK_NEAR(r_chunk.true_peak_dbtp, r.true_peak_dbtp, 1e-12);
+    }
+
+    // 4. EBU Tech 3341 Relative Gate (-10 LU) test:
+    //    Appending 4s of -40 LUFS (17 LU quieter => strictly below Gamma_r) must leave Integrated LUFS
+    //    identical to the 4s (-23 LUFS) + 1s silence signal!
+    {
+        constexpr usize kN1 = 48000 * 4;
+        constexpr usize kGap = 48000 * 1;
+        constexpr usize kN2 = 48000 * 4;
+        const f64 a1 = aud::db_to_amp(-23.0);
+        const f64 a2 = aud::db_to_amp(-40.0);
+        Array<f64> sig((kN1 + kGap + kN2) * 2u);
+        for (usize n = 0; n < kN1 + kGap + kN2; ++n) {
+            const f64 amp = (n < kN1) ? a1 : ((n < kN1 + kGap) ? 0.0 : a2);
+            const f64 s = amp * keel::sin(kTau * 997.0 * as<f64>(n) / kFs);
+            sig[n * 2u + 0u] = s;
+            sig[n * 2u + 1u] = s;
+        }
+        const aud::LoudnessResult r_ref =
+            aud::measure_loudness_interleaved(sig.as_ref().slice(0, (kN1 + kGap) * 2u), 2u, kFs,
+                                              aud::ChannelArrangement::Stereo)
+                .value();
+        const aud::LoudnessResult r_with_quiet =
+            aud::measure_loudness_interleaved(sig, 2u, kFs, aud::ChannelArrangement::Stereo).value();
+        CHECK_NEAR(r_with_quiet.integrated_lufs, r_ref.integrated_lufs, 1e-12);
+        CHECK_NEAR(r_with_quiet.integrated_lufs, -23.166, 0.05);
+    }
+
+    // 5. ITU-R BS.1770-5 Annex 2 Inter-Sample True Peak test:
+    //    fs/4 = 12 kHz cosine shifted by pi/4 (with smooth 64-sample raised-cosine fade-in/out to avoid step Gibbs overshoot)
+    //    has sample peak cos(pi/4) = -3.01 dBFS, while 4x oversampled True Peak recovers ~0.00 dBTP!
+    {
+        constexpr usize kTpN = 4800;
+        constexpr usize kFade = 64;
+        Array<f32> tp_sig(kTpN);
+        for (usize n = 0; n < kTpN; ++n) {
+            f64 env = 1.0;
+            if (n < kFade) {
+                env = 0.5 * (1.0 - keel::cos(kPi * as<f64>(n) / as<f64>(kFade)));
+            } else if (n + kFade >= kTpN) {
+                env = 0.5 * (1.0 - keel::cos(kPi * as<f64>(kTpN - 1u - n) / as<f64>(kFade)));
+            }
+            tp_sig[n] = as<f32>(env * keel::cos(0.5 * kPi * as<f64>(n) + 0.25 * kPi));
+        }
+        const aud::LoudnessResult r = aud::measure_loudness_mono(tp_sig.as_ref(), kFs, true).value();
+        CHECK_NEAR(r.sample_peak_dbfs, -3.0103, 0.02);
+        CHECK_NEAR(r.true_peak_dbtp, 0.0, 0.05);
+    }
+
+    // 6. Sample-rate invariance (44.1 kHz & 96 kHz vs 48 kHz on -20 dBFS 997 Hz stereo tone)
+    for (const f64 fs_alt : {44100.0, 96000.0}) {
+        const usize n_alt = as<usize>(fs_alt * 3.0);
+        const f64 amp = aud::db_to_amp(-20.0);
+        Array<f32> s_alt(n_alt * 2u);
+        for (usize n = 0; n < n_alt; ++n) {
+            const f32 v = as<f32>(amp * keel::sin(kTau * 997.0 * as<f64>(n) / fs_alt));
+            s_alt[n * 2u + 0u] = v;
+            s_alt[n * 2u + 1u] = v;
+        }
+        const aud::LoudnessResult r =
+            aud::measure_loudness_interleaved(s_alt.as_ref(), 2u, fs_alt, aud::ChannelArrangement::Stereo).value();
+        CHECK_NEAR(r.integrated_lufs, -20.0, 0.15);
+    }
+
+    // 7. EBU Tech 3342 non-zero LRA (~20 LU), planar measurement, custom roles, per-channel peaks & reset(),
+    //    plus WeightingCurve::K & chunked WeightingFilter:
+    {
+        CHECK_NEAR(aud::weighting_gain_db(aud::WeightingCurve::K, 4000.0).value(), 3.99, 0.15);
+        auto wf = aud::WeightingFilter::create(aud::WeightingCurve::K, kFs).value();
+        Array<f32> kx(1024), ky_str(1024), ky_one(1024);
+        for (usize i = 0; i < 1024; ++i) kx[i] = as<f32>(keel::sin(0.11 * as<f64>(i)));
+        CHECK(aud::apply_weighting(aud::WeightingCurve::K, kFs, kx.as_ref(), ky_one.as_mut_ref()).is_ok());
+        CHECK(wf.process(kx.as_ref().slice(0, 333), ky_str.as_mut_ref().slice(0, 333)).is_ok());
+        CHECK(wf.process(kx.as_ref().slice(333, 691), ky_str.as_mut_ref().slice(333, 691)).is_ok());
+        for (usize i = 0; i < 1024; ++i) {
+            CHECK_NEAR(as<f64>(ky_str[i]), as<f64>(ky_one[i]), 1e-6);
+        }
+
+        // 6s at -30 dBFS followed by 6s at -10 dBFS => LRA ~ 20 LU
+        constexpr usize kHalf = 48000 * 6;
+        Array<f32> ch_l(kHalf * 2u), ch_r(kHalf * 2u);
+        const f64 alo = aud::db_to_amp(-30.0);
+        const f64 ahi = aud::db_to_amp(-10.0);
+        for (usize n = 0; n < kHalf * 2u; ++n) {
+            const f64 a = (n < kHalf) ? alo : ahi;
+            const f32 s = as<f32>(a * keel::sin(kTau * 997.0 * as<f64>(n) / kFs));
+            ch_l[n] = s;
+            ch_r[n] = s * 0.5f;
+        }
+        const ArrayRef<f32> planes[2] = {ch_l.as_ref(), ch_r.as_ref()};
+        const aud::LoudnessResult rp =
+            aud::measure_loudness_planar(ArrayRef<ArrayRef<f32>>(planes, 2), kFs, aud::ChannelArrangement::Stereo).value();
+        CHECK(rp.loudness_range_lu > 18.0 && rp.loudness_range_lu < 21.5);
+
+        const aud::SpeakerRole custom_roles[2] = {aud::SpeakerRole::Left, aud::SpeakerRole::Right};
+        auto cm = aud::EbuR128Meter::create_with_roles(kFs, custom_roles, true).value();
+        CHECK(cm.process_planar(ArrayRef<ArrayRef<f32>>(planes, 2)).is_ok());
+        CHECK(cm.channel_sample_peak_linear(0) > cm.channel_sample_peak_linear(1));
+        CHECK(cm.channel_true_peak_linear(0) > cm.channel_true_peak_linear(1));
+        CHECK_NEAR(cm.channel_true_peak_dbtp(0), -10.0, 0.1);
+        cm.reset();
+        CHECK(!keel::is_finite(cm.snapshot().integrated_lufs));
+    }
+}
+
+void test_f32_overloads() {
+    constexpr f32 kFs = 16000.0f;
+    constexpr usize kN = 3200; // 0.2s
+    Array<f32> x32(kN);
+    Array<f64> x64(kN);
+    for (usize i = 0; i < kN; ++i) {
+        const f64 v = 0.8 * keel::sin(kTau * 220.0 * as<f64>(i) / 16000.0) +
+                      0.3 * keel::sin(kTau * 440.0 * as<f64>(i) / 16000.0);
+        x64[i] = v;
+        x32[i] = as<f32>(v);
+    }
+
+    // Scales & descriptors f32
+    f32 mel_buf[3] = {100.0f, 1000.0f, 4000.0f};
+    CHECK(aud::hz_to_mel(mel_buf, mel_buf).is_ok());
+    CHECK(aud::mel_to_hz(mel_buf, mel_buf).is_ok());
+    CHECK_NEAR(as<f64>(mel_buf[1]), 1000.0, 1e-3);
+
+    const f32 spec32[4] = {0.1f, 0.5f, 0.3f, 0.1f};
+    const f32 freq32[4] = {100.0f, 200.0f, 300.0f, 400.0f};
+    const f64 spec64[4] = {0.1, 0.5, 0.3, 0.1};
+    const f64 freq64[4] = {100.0, 200.0, 300.0, 400.0};
+    CHECK_NEAR(as<f64>(aud::spectral_centroid(spec32, freq32).value()),
+               aud::spectral_centroid(spec64, freq64).value(), 1e-4);
+    CHECK_NEAR(as<f64>(aud::spectral_flatness(spec32).value()),
+               aud::spectral_flatness(spec64).value(), 1e-5);
+
+    // MFCC, GTCC, Pitch & Harmonic Ratio f32 vs f64
+    const usize nf = aud::audio_frame_count(kN, 16000.0, 0.03, 0.02);
+    Array<f32> mfcc32(nf * 14u), gtcc32(nf * 14u);
+    Array<f64> mfcc64(nf * 14u), gtcc64(nf * 14u);
+    CHECK(aud::mfcc(x32, kFs, 13u, MutMatRef<f32>(mfcc32.as_mut_ref(), nf, 14u)).is_ok());
+    CHECK(aud::mfcc(x64, 16000.0, 13u, MutMatRef<f64>(mfcc64.as_mut_ref(), nf, 14u)).is_ok());
+    CHECK_NEAR(as<f64>(mfcc32[0]), mfcc64[0], 1e-4);
+
+    CHECK(aud::gtcc(x32, kFs, 13u, MutMatRef<f32>(gtcc32.as_mut_ref(), nf, 14u)).is_ok());
+    CHECK(aud::gtcc(x64, 16000.0, 13u, MutMatRef<f64>(gtcc64.as_mut_ref(), nf, 14u)).is_ok());
+    CHECK_NEAR(as<f64>(gtcc32[0]), gtcc64[0], 1e-4);
+
+    const usize np = aud::audio_frame_count(kN, 16000.0, 0.052, 0.042);
+    Array<f32> p32(np), hr32(nf);
+    CHECK(aud::pitch(x32, kFs, p32).is_ok());
+    CHECK(keel::abs(as<f64>(p32[np / 2]) - 220.0) < 10.0);
+    CHECK(aud::harmonic_ratio(x32, kFs, hr32).is_ok());
+    CHECK(hr32[nf / 2] > 0.8f);
+}
+
 i32 dump_reference(StringRef dir) {
     // 1. Perceptual scales
     {
@@ -742,6 +1029,9 @@ int main(int argc, char** argv) {
     test_features();
     test_cepstral_mfcc_gtcc();
     test_pitch_and_harmonic_ratio();
+    test_units_layouts_and_mixdown();
+    test_weighting_and_ebu_r128();
+    test_f32_overloads();
 
     if (g_failures == 0) {
         keel::println("ALL stem::audio TESTS PASSED");

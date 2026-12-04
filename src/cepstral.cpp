@@ -640,4 +640,202 @@ Error gtcc(ArrayRef<f64> x, f64 sample_rate, usize num_coeffs, MutMatRef<f64> co
                           delta, delta_delta, scratch.allocator());
 }
 
+Error slaney_mel_band_edges(MutArrayRef<f32> edges) noexcept {
+    if (edges.size() < 3) {
+        return ErrorCode::InvalidArgument;
+    }
+    ArenaTemp scratch = keel::get_scratch();
+    Array<f64> e64(edges.size(), scratch.allocator());
+    KEEL_TRY(slaney_mel_band_edges(e64.as_mut_ref()));
+    for (usize i = 0; i < edges.size(); ++i) {
+        edges[i] = as<f32>(e64[i]);
+    }
+    return Error::ok();
+}
+
+Error slaney_mel_filterbank(f32 sample_rate, usize fft_len, ArrayRef<f32> edges,
+                            MutMatRef<f32> fb) noexcept {
+    if (!(sample_rate > 0.0f) || !keel::is_finite(sample_rate) || fft_len == 0 ||
+        edges.size() < 3) {
+        return ErrorCode::InvalidArgument;
+    }
+    const usize h = fft_len / 2 + 1;
+    const usize num_bands = edges.size() - 2;
+    if (fb.rows() != num_bands || fb.cols() != h) {
+        return ErrorCode::InvalidArgument;
+    }
+    ArenaTemp scratch = keel::get_scratch();
+    Array<f64> e64(edges.size(), scratch.allocator());
+    for (usize i = 0; i < edges.size(); ++i) {
+        e64[i] = as<f64>(edges[i]);
+    }
+    Array<f64> fb64(num_bands * h, scratch.allocator());
+    KEEL_TRY(slaney_mel_filterbank(as<f64>(sample_rate), fft_len, e64.as_ref(),
+                                   MutMatRef<f64>(fb64.as_mut_ref(), num_bands, h)));
+    f32* dst = fb.data();
+    for (usize i = 0; i < fb64.size(); ++i) {
+        dst[i] = as<f32>(fb64[i]);
+    }
+    return Error::ok();
+}
+
+Error gammatone_filterbank(f32 sample_rate, ArrayRef<f32> center_freqs_hz, usize fft_len,
+                           MutMatRef<f32> fb) noexcept {
+    return gammatone_filterbank(sample_rate, center_freqs_hz, fft_len, true, fb);
+}
+
+Error gammatone_filterbank(f32 sample_rate, ArrayRef<f32> center_freqs_hz, usize fft_len,
+                           bool bandwidth_normalize, MutMatRef<f32> fb) noexcept {
+    if (!(sample_rate > 0.0f) || !keel::is_finite(sample_rate) || fft_len == 0) {
+        return ErrorCode::InvalidArgument;
+    }
+    const usize num_bands = center_freqs_hz.size();
+    if (num_bands == 0) {
+        return Error::ok();
+    }
+    const usize h = fft_len / 2 + 1;
+    if (fb.rows() != num_bands || fb.cols() != h) {
+        return ErrorCode::InvalidArgument;
+    }
+    ArenaTemp scratch = keel::get_scratch();
+    Array<f64> cf64(num_bands, scratch.allocator());
+    for (usize i = 0; i < num_bands; ++i) {
+        cf64[i] = as<f64>(center_freqs_hz[i]);
+    }
+    Array<f64> fb64(num_bands * h, scratch.allocator());
+    KEEL_TRY(gammatone_filterbank(as<f64>(sample_rate), cf64.as_ref(), fft_len, bandwidth_normalize,
+                                  MutMatRef<f64>(fb64.as_mut_ref(), num_bands, h)));
+    f32* dst = fb.data();
+    for (usize i = 0; i < fb64.size(); ++i) {
+        dst[i] = as<f32>(fb64[i]);
+    }
+    return Error::ok();
+}
+
+Error mfcc(ArrayRef<f32> x, f32 sample_rate, usize num_coeffs, MutMatRef<f32> coeffs,
+           MutMatRef<f32> delta, MutMatRef<f32> delta_delta, Allocator* alloc) {
+    if (!(sample_rate > 0.0f) || !keel::is_finite(sample_rate) || num_coeffs <= 1 ||
+        num_coeffs == Limits<usize>::kMax) {
+        return ErrorCode::InvalidArgument;
+    }
+    const FrameGeometry fg = compute_frame_geometry(x.size(), as<f64>(sample_rate), 0.03, 0.02);
+    if (fg.num_frames == 0 || fg.win_len == 0) {
+        return Error::ok();
+    }
+    const usize num_cols = num_coeffs + 1;
+    if (mul_overflows(fg.num_frames, num_cols)) {
+        return ErrorCode::Overflow;
+    }
+    if (coeffs.rows() != fg.num_frames || coeffs.cols() != num_cols) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (!delta.empty() && (delta.rows() != fg.num_frames || delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (!delta_delta.empty() &&
+        (delta_delta.rows() != fg.num_frames || delta_delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
+    }
+
+    const usize total = fg.num_frames * num_cols;
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<f64> x64(x.size(), scratch.allocator());
+    for (usize i = 0; i < x.size(); ++i) {
+        x64[i] = as<f64>(x[i]);
+    }
+    Array<f64> c64_buf(total, scratch.allocator());
+    Array<f64> d64_buf(delta.empty() ? 0u : total, scratch.allocator());
+    Array<f64> dd64_buf(delta_delta.empty() ? 0u : total, scratch.allocator());
+
+    MutMatRef<f64> d_view =
+        delta.empty() ? MutMatRef<f64>{} : MutMatRef<f64>(d64_buf.as_mut_ref(), fg.num_frames, num_cols);
+    MutMatRef<f64> dd_view = delta_delta.empty()
+                                 ? MutMatRef<f64>{}
+                                 : MutMatRef<f64>(dd64_buf.as_mut_ref(), fg.num_frames, num_cols);
+
+    KEEL_TRY(mfcc(x64.as_ref(), as<f64>(sample_rate), num_coeffs,
+                  MutMatRef<f64>(c64_buf.as_mut_ref(), fg.num_frames, num_cols), d_view, dd_view,
+                  scratch.allocator()));
+    f32* cp = coeffs.data();
+    for (usize i = 0; i < total; ++i) {
+        cp[i] = as<f32>(c64_buf[i]);
+    }
+    if (!delta.empty()) {
+        f32* dp = delta.data();
+        for (usize i = 0; i < total; ++i) {
+            dp[i] = as<f32>(d64_buf[i]);
+        }
+    }
+    if (!delta_delta.empty()) {
+        f32* ddp = delta_delta.data();
+        for (usize i = 0; i < total; ++i) {
+            ddp[i] = as<f32>(dd64_buf[i]);
+        }
+    }
+    return Error::ok();
+}
+
+Error gtcc(ArrayRef<f32> x, f32 sample_rate, usize num_coeffs, MutMatRef<f32> coeffs,
+           MutMatRef<f32> delta, MutMatRef<f32> delta_delta, Allocator* alloc) {
+    if (!(sample_rate > 0.0f) || !keel::is_finite(sample_rate) || num_coeffs <= 1 ||
+        num_coeffs == Limits<usize>::kMax) {
+        return ErrorCode::InvalidArgument;
+    }
+    const FrameGeometry fg = compute_frame_geometry(x.size(), as<f64>(sample_rate), 0.03, 0.02);
+    if (fg.num_frames == 0 || fg.win_len == 0) {
+        return Error::ok();
+    }
+    const usize num_cols = num_coeffs + 1;
+    if (mul_overflows(fg.num_frames, num_cols)) {
+        return ErrorCode::Overflow;
+    }
+    if (coeffs.rows() != fg.num_frames || coeffs.cols() != num_cols) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (!delta.empty() && (delta.rows() != fg.num_frames || delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (!delta_delta.empty() &&
+        (delta_delta.rows() != fg.num_frames || delta_delta.cols() != num_cols)) {
+        return ErrorCode::InvalidArgument;
+    }
+
+    const usize total = fg.num_frames * num_cols;
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<f64> x64(x.size(), scratch.allocator());
+    for (usize i = 0; i < x.size(); ++i) {
+        x64[i] = as<f64>(x[i]);
+    }
+    Array<f64> c64_buf(total, scratch.allocator());
+    Array<f64> d64_buf(delta.empty() ? 0u : total, scratch.allocator());
+    Array<f64> dd64_buf(delta_delta.empty() ? 0u : total, scratch.allocator());
+
+    MutMatRef<f64> d_view =
+        delta.empty() ? MutMatRef<f64>{} : MutMatRef<f64>(d64_buf.as_mut_ref(), fg.num_frames, num_cols);
+    MutMatRef<f64> dd_view = delta_delta.empty()
+                                 ? MutMatRef<f64>{}
+                                 : MutMatRef<f64>(dd64_buf.as_mut_ref(), fg.num_frames, num_cols);
+
+    KEEL_TRY(gtcc(x64.as_ref(), as<f64>(sample_rate), num_coeffs,
+                  MutMatRef<f64>(c64_buf.as_mut_ref(), fg.num_frames, num_cols), d_view, dd_view,
+                  scratch.allocator()));
+    f32* cp = coeffs.data();
+    for (usize i = 0; i < total; ++i) {
+        cp[i] = as<f32>(c64_buf[i]);
+    }
+    if (!delta.empty()) {
+        f32* dp = delta.data();
+        for (usize i = 0; i < total; ++i) {
+            dp[i] = as<f32>(d64_buf[i]);
+        }
+    }
+    if (!delta_delta.empty()) {
+        f32* ddp = delta_delta.data();
+        for (usize i = 0; i < total; ++i) {
+            ddp[i] = as<f32>(dd64_buf[i]);
+        }
+    }
+    return Error::ok();
+}
+
 } // namespace stem::audio

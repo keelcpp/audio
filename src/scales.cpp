@@ -281,4 +281,126 @@ Error sone_to_phon(ArrayRef<f64> in, bool iso532_2, MutArrayRef<f64> out, Alloca
                        [coefs_ref](f64 v) noexcept { return eval_sone2phon_532_2(v, coefs_ref); });
 }
 
+namespace {
+
+[[nodiscard]] bool overlaps_forward_f32(const f32* in_ptr, const f32* out_ptr, usize n) noexcept {
+    if (n == 0 || in_ptr == nullptr || out_ptr == nullptr) {
+        return false;
+    }
+    const usize in_addr = reinterpret_cast<usize>(in_ptr);
+    const usize out_addr = reinterpret_cast<usize>(out_ptr);
+    const usize byte_span = n * sizeof(f32);
+    return out_addr > in_addr && (out_addr - in_addr) < byte_span;
+}
+
+template <typename Fn>
+Error apply_unary_f32(ArrayRef<f32> in, MutArrayRef<f32> out, Fn fn) noexcept {
+    const usize n = in.size();
+    if (out.size() < n) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (overlaps_forward_f32(in.data(), out.data(), n)) {
+        for (usize i = n; i > 0; --i) {
+            const usize idx = i - 1u;
+            out[idx] = fn(in[idx]);
+        }
+    } else {
+        for (usize i = 0; i < n; ++i) {
+            out[i] = fn(in[i]);
+        }
+    }
+    return Error::ok();
+}
+
+[[nodiscard]] bool all_nonneg_not_nan_f32(ArrayRef<f32> in) noexcept {
+    for (usize i = 0; i < in.size(); ++i) {
+        if (keel::is_nan(in[i]) || in[i] < 0.0f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+f32 hz_to_mel(f32 hz) noexcept { return as<f32>(hz_to_mel(as<f64>(hz))); }
+f32 mel_to_hz(f32 mel) noexcept { return as<f32>(mel_to_hz(as<f64>(mel))); }
+f32 hz_to_bark(f32 hz) noexcept { return as<f32>(hz_to_bark(as<f64>(hz))); }
+f32 bark_to_hz(f32 bark) noexcept { return as<f32>(bark_to_hz(as<f64>(bark))); }
+f32 hz_to_erb(f32 hz) noexcept { return as<f32>(hz_to_erb(as<f64>(hz))); }
+f32 erb_to_hz(f32 erb) noexcept { return as<f32>(erb_to_hz(as<f64>(erb))); }
+
+Result<f32> phon_to_sone_f32(f32 phon, bool iso532_2, Allocator* alloc) {
+    KEEL_TRY_ASSIGN(const f64 v, phon_to_sone(as<f64>(phon), iso532_2, alloc));
+    return as<f32>(v);
+}
+
+Result<f32> sone_to_phon_f32(f32 sone, bool iso532_2, Allocator* alloc) {
+    KEEL_TRY_ASSIGN(const f64 v, sone_to_phon(as<f64>(sone), iso532_2, alloc));
+    return as<f32>(v);
+}
+
+Error hz_to_mel(ArrayRef<f32> in, MutArrayRef<f32> out) noexcept {
+    return apply_unary_f32(in, out, [](f32 v) noexcept { return hz_to_mel(v); });
+}
+Error mel_to_hz(ArrayRef<f32> in, MutArrayRef<f32> out) noexcept {
+    return apply_unary_f32(in, out, [](f32 v) noexcept { return mel_to_hz(v); });
+}
+Error hz_to_bark(ArrayRef<f32> in, MutArrayRef<f32> out) noexcept {
+    return apply_unary_f32(in, out, [](f32 v) noexcept { return hz_to_bark(v); });
+}
+Error bark_to_hz(ArrayRef<f32> in, MutArrayRef<f32> out) noexcept {
+    return apply_unary_f32(in, out, [](f32 v) noexcept { return bark_to_hz(v); });
+}
+Error hz_to_erb(ArrayRef<f32> in, MutArrayRef<f32> out) noexcept {
+    return apply_unary_f32(in, out, [](f32 v) noexcept { return hz_to_erb(v); });
+}
+Error erb_to_hz(ArrayRef<f32> in, MutArrayRef<f32> out) noexcept {
+    return apply_unary_f32(in, out, [](f32 v) noexcept { return erb_to_hz(v); });
+}
+
+Error phon_to_sone(ArrayRef<f32> in, MutArrayRef<f32> out, Allocator* alloc) {
+    return phon_to_sone(in, false, out, alloc);
+}
+
+Error phon_to_sone(ArrayRef<f32> in, bool iso532_2, MutArrayRef<f32> out, Allocator* alloc) {
+    if (out.size() < in.size() || !all_nonneg_not_nan_f32(in)) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (!iso532_2) {
+        return apply_unary_f32(in, out, [](f32 v) noexcept {
+            return as<f32>(phon_to_sone_532_1(as<f64>(v)));
+        });
+    }
+    f64 coefs_s2p[kTab5Pieces * 4]{};
+    KEEL_TRY(stem::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+                                          MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
+    const MatRef<f64> coefs_ref(coefs_s2p, kTab5Pieces, 4);
+    return apply_unary_f32(in, out, [coefs_ref](f32 v) noexcept {
+        return as<f32>(eval_phon2sone_532_2(as<f64>(v), coefs_ref));
+    });
+}
+
+Error sone_to_phon(ArrayRef<f32> in, MutArrayRef<f32> out, Allocator* alloc) {
+    return sone_to_phon(in, false, out, alloc);
+}
+
+Error sone_to_phon(ArrayRef<f32> in, bool iso532_2, MutArrayRef<f32> out, Allocator* alloc) {
+    if (out.size() < in.size() || !all_nonneg_not_nan_f32(in)) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (!iso532_2) {
+        return apply_unary_f32(in, out, [](f32 v) noexcept {
+            return as<f32>(sone_to_phon_532_1(as<f64>(v)));
+        });
+    }
+    f64 coefs_s2p[kTab5Pieces * 4]{};
+    KEEL_TRY(stem::interp::pchip_pp_coefs(kTab5Sone, kTab5Phon,
+                                          MutMatRef<f64>(coefs_s2p, kTab5Pieces, 4), alloc));
+    const MatRef<f64> coefs_ref(coefs_s2p, kTab5Pieces, 4);
+    return apply_unary_f32(in, out, [coefs_ref](f32 v) noexcept {
+        return as<f32>(eval_sone2phon_532_2(as<f64>(v), coefs_ref));
+    });
+}
+
 } // namespace stem::audio
