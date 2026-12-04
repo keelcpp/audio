@@ -4,6 +4,12 @@ Zero-STL C++20 audio DSP & acoustic feature extraction kernels built on [`keel`]
 
 > Note: Audio file codecs (WAV, FLAC, MP3, AIFF, AU, MIDI) live in [`keelcpp/audiofile`](https://github.com/keelcpp/audiofile).
 
+## SAST Tools
+
+[![PVS-Studio](https://img.shields.io/badge/PVS--Studio-SAST%20Verified-01a8e5?style=for-the-badge)](https://pvs-studio.com/pvs-studio/?utm_source=website&utm_medium=github&utm_campaign=open_source)
+
+[PVS-Studio](https://pvs-studio.com/pvs-studio/?utm_source=website&utm_medium=github&utm_campaign=open_source) - static code analyzer for Enterprise (C, C++, C#, Go, and Java) and Web (JS and TS) development.
+
 ## Features
 
 - **Perceptual scales**: Mel (O'Shaughnessy), Bark (Traunmüller), ERB (Glasberg & Moore), Phon/Sone loudness (ISO 532-1 & ISO 532-2 with exact monotonic PCHIP/linear inversion and overlap-safe batch conversions).
